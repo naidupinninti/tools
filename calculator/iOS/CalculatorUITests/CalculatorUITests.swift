@@ -30,7 +30,7 @@ final class CalculatorUITests: XCTestCase {
         keys("AC", "5", "0", "%", "=")
         expectText("0.5")
         keys("AC", "5", "÷", "0", "=")
-        expectText("Division by zero")
+        expectText("Error: Division by zero")   // VoiceOver label of the error line
     }
 
     func testScientific() {

@@ -76,7 +76,7 @@ struct KeypadModeView: View {
         .focused($focused)
         .focusEffectDisabled()
         .onKeyPress(phases: .down, action: handleKey)
-        .pasteDestination(for: String.self) { strings in strings.forEach(model.type) }
+        .modifier(PasteIntoKeypad(model: model))
         .defaultFocus($focused, true)
         .onAppear {
             focused = true
@@ -332,5 +332,21 @@ struct FormModeView: View {
         case nil:
             Text(" ")
         }
+    }
+}
+
+/// ⌘V types pasted text into the keypad. `pasteDestination` needs iOS 27, so older iOS skips it.
+private struct PasteIntoKeypad: ViewModifier {
+    let model: CalculatorModel
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content.pasteDestination(for: String.self) { strings in strings.forEach(model.type) }
+        #else
+        if #available(iOS 27.0, *) {
+            content.pasteDestination(for: String.self) { strings in strings.forEach(model.type) }
+        } else {
+            content
+        }
+        #endif
     }
 }
