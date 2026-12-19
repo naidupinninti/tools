@@ -1,11 +1,22 @@
 #!/usr/bin/env bash
-# Builds "dist/Naidu Calculator.app" (release, universal arm64+x86_64 when possible), ad-hoc signed.
-# Needs only Command Line Tools. Usage: scripts/build-mac.sh [--skip-tests]
+# Builds "dist.noindex/Naidu Calculator.app" (release, universal arm64+x86_64 when possible), ad-hoc signed.
+# The ".noindex" folder keeps Spotlight/Launchpad from listing the build copy as a second app.
+# Needs only Command Line Tools. Usage: scripts/build-mac.sh [--skip-tests] [--install]
+#   --install  also replace "/Applications/Naidu Calculator.app" with the new build
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 APP_NAME="${APP_NAME:-Naidu Calculator}"
-APP="dist/${APP_NAME}.app"
+OUT="dist.noindex"
+APP="${OUT}/${APP_NAME}.app"
+SKIP_TESTS=0; INSTALL=0
+for arg in "$@"; do
+  case "$arg" in
+    --skip-tests) SKIP_TESTS=1 ;;
+    --install) INSTALL=1 ;;
+    *) echo "Unknown option: $arg (use --skip-tests, --install)"; exit 2 ;;
+  esac
+done
 BUNDLE_ID="${BUNDLE_ID:-io.github.naidupinninti.calculator}"
 VERSION="${VERSION:-1.0.0}"
 BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
@@ -13,7 +24,7 @@ BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 # Command Line Tools sometimes fails to load the Swift Testing macro plugin on the first
 # compiles after a change ("plugin for module 'TestingMacros' not found"); retrying clears it.
 # Genuine test failures fail every attempt, so the build still stops on them.
-if [[ "${1:-}" != "--skip-tests" ]]; then
+if [[ $SKIP_TESTS == 0 ]]; then
   for attempt in 1 2 3; do
     swift test && break
     [[ $attempt == 3 ]] && { echo "Tests failed after 3 attempts"; exit 1; }
@@ -26,7 +37,7 @@ swift build -c release --product CalculatorMac --arch arm64 --arch x86_64 2>/dev
 BIN="$(swift build -c release --product CalculatorMac --show-bin-path 2>/dev/null)/CalculatorMac"
 [[ -x "$BIN" ]] || BIN="$(find .build -path '*release/CalculatorMac' -type f -perm -111 | head -1)"
 
-rm -rf "$APP" dist/Calculator.app   # also drop the bundle name used before the rename
+rm -rf "$APP" dist   # also drop the old Spotlight-indexed "dist/" output
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Calculator"
 
@@ -64,3 +75,11 @@ PLIST
 codesign --force --deep --sign - --options runtime "$APP"
 codesign --verify --strict "$APP"
 echo "Built $APP ($(lipo -archs "$APP/Contents/MacOS/Calculator"))"
+
+if [[ $INSTALL == 1 ]]; then
+  DEST="/Applications/${APP_NAME}.app"
+  osascript -e "quit app \"${APP_NAME}\"" 2>/dev/null || true
+  rm -rf "$DEST"
+  ditto "$APP" "$DEST"
+  echo "Installed $DEST"
+fi

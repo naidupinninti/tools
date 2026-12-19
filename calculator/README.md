@@ -43,8 +43,8 @@ scripts/                  build-mac.sh, make-icon.swift
 ## Build & test
 ```sh
 swift test                       # all unit + model tests
-scripts/build-mac.sh             # → "dist/Naidu Calculator.app" (universal, ad-hoc signed)
-open "dist/Naidu Calculator.app"
+scripts/build-mac.sh             # → "dist.noindex/Naidu Calculator.app" (universal, ad-hoc signed)
+scripts/build-mac.sh --install   # …and replace "/Applications/Naidu Calculator.app" with it
 
 # iPhone (needs Xcode from the App Store):
 brew install xcodegen
