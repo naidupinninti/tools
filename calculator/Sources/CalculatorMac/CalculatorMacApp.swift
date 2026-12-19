@@ -7,12 +7,19 @@ struct CalculatorMacApp: App {
     // App is instantiated once; the model is @Observable so a plain stored property suffices.
     private let model = CalculatorModel()
 
+    init() {
+        #if DEBUG
+        DebugSnapshot.scheduleIfRequested()
+        #endif
+    }
+
     var body: some Scene {
         Window("Naidu Calculator", id: "main") {
             CalculatorRootView(model: model)   // sizes itself per mode
         }
         .windowToolbarStyle(.unified(showsTitle: true))
-        .windowResizability(.contentSize)
+        .defaultSize(width: 280, height: 480)   // opens compact; grows to the mode's minimum if needed
+        .windowResizability(.contentMinSize)   // resizable; never smaller than the mode needs
         .commands { ModeCommands(model: model) }
 
         Settings {
@@ -28,7 +35,7 @@ struct ModeCommands: Commands {
     let model: CalculatorModel
 
     var body: some Commands {
-        CommandMenu("Mode") {
+        CommandMenu("Calculator Type") {
             ForEach(Array(model.registry.modes.enumerated()), id: \.offset) { i, m in
                 if i < 9 {
                     Button(m.name) { model.select(m.id) }

@@ -26,31 +26,39 @@ func displayExpression(_ s: String) -> String {
 
 // MARK: - Keypad modes
 
+struct KeypadMetrics {
+    let spacing: CGFloat, padding: CGFloat, minKey: CGFloat, maxKey: CGFloat, maxMainFont: CGFloat
+    /// Space kept for the display above the keys (more when option pickers are shown).
+    let display: CGFloat, fields: CGFloat
+
+    #if os(macOS)
+    static let current = KeypadMetrics(spacing: 8, padding: 12, minKey: 48, maxKey: 120, maxMainFont: 80, display: 112, fields: 40)
+    #else
+    static let current = KeypadMetrics(spacing: 12, padding: 16, minKey: 36, maxKey: 96, maxMainFont: 88, display: 150, fields: 52)
+    #endif
+
+    /// Largest key that fits both the width and the height left after the display.
+    func keySize(for layout: KeypadLayout, in available: CGSize) -> CGFloat {
+        let cols = CGFloat(layout.columns), rows = CGFloat(layout.rows.count)
+        let byWidth = (available.width - 2 * padding - (cols - 1) * spacing) / cols
+        let reserved = display + (layout.fields.isEmpty ? 0 : fields + 56) + padding
+        let byHeight = (available.height - reserved - (rows - 1) * spacing) / rows
+        return max(minKey, min(byWidth, byHeight, maxKey)).rounded(.down)
+    }
+}
+
 struct KeypadModeView: View {
     @Bindable var model: CalculatorModel
     let layout: KeypadLayout
     @FocusState private var focused: Bool
 
     var body: some View {
-        #if os(macOS)
-        content(keySize: MacMetrics.keySize(columns: layout.columns), spacing: MacMetrics.spacing, mainFont: 48)
-        #else
+        // Keys scale with the space available (window size on Mac, screen on iPhone).
         GeometryReader { geo in
-            let size = Self.keySize(for: layout, in: geo.size)
-            content(keySize: size, spacing: 12, mainFont: min(88, geo.size.width * 0.2))
+            let m = KeypadMetrics.current
+            content(keySize: m.keySize(for: layout, in: geo.size), spacing: m.spacing,
+                    mainFont: min(m.maxMainFont, max(40, geo.size.width * 0.17)))
         }
-        #endif
-    }
-
-    /// Largest key that fits both the width and the height left after the display.
-    static func keySize(for layout: KeypadLayout, in available: CGSize) -> CGFloat {
-        let spacing: CGFloat = 12, pad: CGFloat = 16
-        let cols = CGFloat(layout.columns)
-        let rows = CGFloat(layout.rows.count)
-        let byWidth: CGFloat = (available.width - 2 * pad - (cols - 1) * spacing) / cols
-        let reserved: CGFloat = 150 + (layout.fields.isEmpty ? 0 : 52) + pad
-        let byHeight: CGFloat = (available.height - reserved - (rows - 1) * spacing) / rows
-        return max(36, min(byWidth, byHeight, 96))
     }
 
     private func content(keySize: CGFloat, spacing: CGFloat, mainFont: CGFloat) -> some View {

@@ -13,7 +13,7 @@ an operator continues from the result while a digit starts a new calculation.
 
 | | Mac | iPhone / iPad |
 |---|---|---|
-| UI | Compact window sized to the mode, type menu in the title bar, ⌘1…⌘5 modes, ⌘D favorite, ⌘, settings, ⇧⌘C copy result | Full-screen keypad, type menu top right, decimal pad with ± in forms |
+| UI | Resizable window (opens at the compact mode size; keys scale up), round type button top right plus a **Calculator Type** menu-bar menu, ⌘1…⌘5 modes, ⌘D favorite, ⌘, settings, ⇧⌘C copy result | Full-screen keypad, type menu top right, decimal pad with ± in forms |
 | Keyboard | Type expressions, Return/= evaluate, Esc clear, Delete erase, ⌘V paste | Same with a hardware keyboard |
 | Build | `scripts/build-mac.sh` (Command Line Tools only) | `cd iOS && xcodegen` → open in Xcode (needs full Xcode) |
 

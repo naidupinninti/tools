@@ -13,18 +13,14 @@ public struct CalculatorRootView: View {
     public var body: some View {
         let palette = Palette.forScheme(scheme)
         VStack(spacing: 0) {
-            #if os(iOS)
             topBar
-            #endif
             ModeView(model: model)
                 .id(model.currentID)
         }
         #if os(macOS)
-        .frame(width: macSize.width, height: macSize.height)
-        // The menu lives in the window's title bar, level with the traffic lights.
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) { ModeMenu(model: model, inToolbar: true) }
-        }
+        // The mode's compact size is the minimum; the window can be dragged larger and keys scale up.
+        .frame(minWidth: macSize.width, idealWidth: macSize.width, maxWidth: .infinity,
+               minHeight: macSize.height, idealHeight: macSize.height, maxHeight: .infinity)
         .modifier(TransparentToolbar())
         #endif
         .background(palette.background.ignoresSafeArea())
@@ -52,7 +48,8 @@ public struct CalculatorRootView: View {
         #endif
     }
 
-    #if os(iOS)
+    /// Current type on the left, the type menu (round button) on the right.
+    /// Drawn in the content rather than the macOS title bar, where menu buttons lose their styling.
     private var topBar: some View {
         HStack {
             Text(model.current.name)
@@ -62,10 +59,9 @@ public struct CalculatorRootView: View {
             Spacer()
             ModeMenu(model: model)
         }
-        .padding(.horizontal, 16)
-        .frame(height: 48)
+        .padding(.horizontal, 12)
+        .frame(height: MacMetrics.topBar)
     }
-    #endif
 
     #if os(macOS)
     /// Window size follows the mode's layout (the window uses .contentSize resizability).
@@ -78,10 +74,10 @@ public struct CalculatorRootView: View {
             let fields: CGFloat = k.fields.isEmpty ? 0 : 40
             // Modes with option fields tend to show several result lines (e.g. HEX/OCT/BIN).
             let display: CGFloat = k.fields.isEmpty ? 112 : 168
-            let height = fields + display + rows * key + (rows - 1) * MacMetrics.spacing + MacMetrics.padding
+            let height = MacMetrics.topBar + fields + display + rows * key + (rows - 1) * MacMetrics.spacing + MacMetrics.padding
             return CGSize(width: width, height: height)
         case .form:
-            return CGSize(width: 360, height: 480)
+            return CGSize(width: 360, height: 480 + MacMetrics.topBar)
         }
     }
     #endif
@@ -104,6 +100,7 @@ enum MacMetrics {
     static let key: CGFloat = 48
     static let spacing: CGFloat = 8
     static let padding: CGFloat = 12
+    static let topBar: CGFloat = 48
     /// Narrowest window that still shows the full title ("Naidu Calculator") beside the traffic lights and menu button.
     static let minWidth: CGFloat = 280
 
@@ -117,8 +114,6 @@ enum MacMetrics {
 /// The top-right button: choose a calculator type, manage favorites, open settings.
 struct ModeMenu: View {
     @Bindable var model: CalculatorModel
-    /// In the Mac title bar the system draws the round button; elsewhere we draw it.
-    var inToolbar = false
     @Environment(\.palette) private var palette
 
     var body: some View {
@@ -145,31 +140,20 @@ struct ModeMenu: View {
             Button { model.showSettings = true } label: { Label("Settings…", systemImage: "gearshape") }
             #endif
         } label: {
-            if inToolbar {
-                CalculatorGlyph()
-            } else {
-                CalculatorGlyph()
-                    .foregroundStyle(palette.display)
-                    .frame(width: 36, height: 36)
-                    .background(Circle().fill(palette.function))
-                    .overlay(Circle().stroke(Color.white.opacity(0.12)))
-                    .contentShape(Circle())
-            }
+            CalculatorGlyph()
+                .foregroundStyle(palette.display)
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(palette.control.opacity(0.55)))
+                .overlay(Circle().stroke(palette.displaySecondary.opacity(0.35)))
+                .contentShape(Circle())
         }
         .menuIndicator(.hidden)
-        .modifier(PlainMenuButton(enabled: !inToolbar))
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .fixedSize()
         .accessibilityLabel("Calculator type: \(model.current.name)")
         .accessibilityIdentifier("modeMenu")
         .help("Choose calculator type")
-    }
-}
-
-/// Outside the toolbar, drop the default bordered menu chrome so our round glyph button shows as drawn.
-struct PlainMenuButton: ViewModifier {
-    let enabled: Bool
-    func body(content: Content) -> some View {
-        if enabled { content.menuStyle(.button).buttonStyle(.plain) } else { content }
     }
 }
 

@@ -60,11 +60,11 @@ struct KeyButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .foregroundStyle(palette.text(variant))
             .background {
-                Capsule(style: .continuous)
+                Capsule(style: .circular)
                     .fill(palette.fill(variant))
-                    .overlay(Capsule(style: .continuous).fill(
+                    .overlay(Capsule(style: .circular).fill(
                         LinearGradient(colors: [.white.opacity(0.10), .clear], startPoint: .top, endPoint: .center)))
-                    .overlay(Capsule(style: .continuous).fill(Color.white.opacity(configuration.isPressed ? 0.25 : 0)))
+                    .overlay(Capsule(style: .circular).fill(Color.white.opacity(configuration.isPressed ? 0.25 : 0)))
             }
             .opacity(isEnabled ? 1 : 0.3)
             .contentShape(Capsule())
