@@ -4,9 +4,16 @@ One SwiftUI app that morphs into **Basic**, **Scientific**, **Financial** (EMI, 
 **Programmer** (hex/dec/oct/bin, bitwise, 8–64-bit) and **Unit Converter** modes.
 Last mode, favorites and settings (theme, precision, angle unit) persist in `UserDefaults`.
 
+Round-key, dark-graphite look with orange operators (light variant follows the theme setting).
+Choose the calculator type from the round button at the **top right** (favorites first); it also holds
+Add to Favorites and Settings.
+
+Keypad behaviour: `%` is percent (`200×10%` = 20), `±` flips the sign of the current number, and after `=`
+an operator continues from the result while a digit starts a new calculation.
+
 | | Mac | iPhone / iPad |
 |---|---|---|
-| UI | Sidebar (favorites first), ⌘1…⌘5 modes, ⌘D favorite, ⌘, settings, ⇧⌘C copy result | Mode chips, settings sheet, decimal pad with ± |
+| UI | Compact window sized to the mode, type menu in the title bar, ⌘1…⌘5 modes, ⌘D favorite, ⌘, settings, ⇧⌘C copy result | Full-screen keypad, type menu top right, decimal pad with ± in forms |
 | Keyboard | Type expressions, Return/= evaluate, Esc clear, Delete erase, ⌘V paste | Same with a hardware keyboard |
 | Build | `scripts/build-mac.sh` (Command Line Tools only) | `cd iOS && xcodegen` → open in Xcode (needs full Xcode) |
 

@@ -17,11 +17,11 @@ import Testing
     @Test func radians() {
         #expect(first(m, expr: "sin(pi/2)", [:], rad) == "1")
         #expect(first(m, expr: "cos(pi)", [:], rad) == "-1")
-        #expect(outputs(m, expr: "1", [:], rad)[0].label.contains("rad"))
+        #expect(outputs(m, expr: "1", [:], rad)[0].label == "RAD")
     }
     @Test func ansCarriesOver() {
         #expect(first(m, expr: "ans*2", ["ans": "21"]) == "42")
-        #expect(run(m, ModeInput(expr: "6*7"), settings: S()) == .success([OutputLine("Result (deg)", "42")], ans: "42.0"))
+        #expect(run(m, ModeInput(expr: "6*7"), settings: S()) == .success([OutputLine("DEG", "42")], ans: "42.0"))
     }
     @Test func precision() { #expect(first(m, expr: "1/3", [:], S(precision: 4)) == "0.3333") }
     @Test func exponentFormat() {

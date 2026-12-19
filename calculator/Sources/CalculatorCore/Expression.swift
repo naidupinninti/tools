@@ -9,6 +9,8 @@ public indirect enum Expr: Equatable, Sendable {
     case binary(Character, Expr, Expr)
     case call(String, [Expr])
     case factorial(Expr)
+    /// Postfix percent: x% = x / 100.
+    case percent(Expr)
 }
 
 enum Token: Equatable {
@@ -57,8 +59,9 @@ func tokenize(_ src: String) throws -> [Token] {
     return out
 }
 
-public func parseExpression(_ src: String) throws -> Expr {
-    var p = Parser(tokens: try tokenize(src))
+/// `percentIsPostfix`: `%` means percent (50% = 0.5) instead of modulo.
+public func parseExpression(_ src: String, percentIsPostfix: Bool = false) throws -> Expr {
+    var p = Parser(tokens: try tokenize(src), percentIsPostfix: percentIsPostfix)
     guard !p.tokens.isEmpty else { throw CalcError("Enter an expression") }
     let e = try p.additive()
     guard p.pos == p.tokens.count else {
@@ -69,6 +72,7 @@ public func parseExpression(_ src: String) throws -> Expr {
 
 struct Parser {
     let tokens: [Token]
+    var percentIsPostfix = false
     var pos = 0
     var depth = 0
 
@@ -94,7 +98,7 @@ struct Parser {
     mutating func multiplicative() throws -> Expr {
         var lhs = try unary()
         while true {
-            if case .op(let o)? = peek, o == "*" || o == "/" || o == "%" {
+            if case .op(let o)? = peek, o == "*" || o == "/" || (o == "%" && !percentIsPostfix) {
                 pos += 1
                 lhs = .binary(o, lhs, try unary())
             } else if let t = peek, t == .lparen || { if case .ident = t { return true }; if case .number = t { return true }; return false }() {
@@ -126,10 +130,13 @@ struct Parser {
         return base
     }
 
-    // postfix := primary '!'*
+    // postfix := primary ('!' | '%')*     ('%' only when percentIsPostfix)
     mutating func postfix() throws -> Expr {
         var e = try primary()
-        while case .op("!")? = peek { pos += 1; e = .factorial(e) }
+        while case .op(let o)? = peek, o == "!" || (o == "%" && percentIsPostfix) {
+            pos += 1
+            e = o == "!" ? .factorial(e) : .percent(e)
+        }
         return e
     }
 

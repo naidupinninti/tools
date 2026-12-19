@@ -60,7 +60,7 @@ public struct Field: Sendable {
 }
 
 public struct Key: Sendable, Identifiable {
-    public enum Action: Sendable { case clear, back, eval }
+    public enum Action: Sendable { case clear, back, eval, negate }
     public enum Variant: Sendable { case num, op, fn, eq, ctl }
     public var id: String { label }
     public let label: String
@@ -80,13 +80,24 @@ public struct Key: Sendable, Identifiable {
     }
 }
 
+/// What an operator key typed right after "=" continues from.
+public enum Continuation: Sendable, Equatable {
+    /// The result's `ans` value as a literal (e.g. "8.5").
+    case result
+    /// A symbol the mode understands (e.g. "ans").
+    case symbol(String)
+    /// The previous expression, parenthesised.
+    case expression
+}
+
 public struct KeypadLayout: Sendable {
     public let fields: [Field]
     public let rows: [[Key]]
     /// Characters accepted from a hardware keyboard.
     public let allowedCharacters: Set<Character>
-    public init(fields: [Field] = [], rows: [[Key]], allowedCharacters: String) {
-        self.fields = fields; self.rows = rows; self.allowedCharacters = Set(allowedCharacters)
+    public let continuation: Continuation
+    public init(fields: [Field] = [], rows: [[Key]], allowedCharacters: String, continuation: Continuation = .expression) {
+        self.fields = fields; self.rows = rows; self.allowedCharacters = Set(allowedCharacters); self.continuation = continuation
     }
     public var columns: Int { rows.map { $0.reduce(0) { $0 + $1.span } }.max() ?? 1 }
 }

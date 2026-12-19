@@ -10,6 +10,8 @@ public func evaluateDecimal(_ e: Expr) throws -> Decimal {
         return d
     case .unary("-", let x):
         return -(try evaluateDecimal(x))
+    case .percent(let x):
+        return try evaluateDecimal(x) / 100
     case .binary(let op, let l, let r):
         let a = try evaluateDecimal(l), b = try evaluateDecimal(r)
         let v: Decimal
@@ -72,6 +74,8 @@ public func evaluateDouble(_ e: Expr, _ ctx: ScientificContext) throws -> Double
         }
     case .unary(_, let x):
         return -(try ev(x))
+    case .percent(let x):
+        return try ev(x) / 100
     case .factorial(let x):
         let n = try ev(x)
         guard n >= 0, n == n.rounded() else { throw CalcError("Factorial needs a non-negative whole number") }

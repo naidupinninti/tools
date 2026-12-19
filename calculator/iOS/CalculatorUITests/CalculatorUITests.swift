@@ -11,50 +11,60 @@ final class CalculatorUITests: XCTestCase {
         app.launch()
     }
 
-    func mode(_ id: String) { app.buttons["mode.\(id)"].tap() }
+    /// Pick a calculator type from the top-right menu.
+    func mode(_ name: String) {
+        app.buttons["modeMenu"].tap()
+        app.buttons[name].firstMatch.tap()
+    }
     func keys(_ labels: String...) { labels.forEach { app.buttons["key.\($0)"].tap() } }
     func expectText(_ text: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: 3), "missing \(text)", file: file, line: line)
     }
 
     func testBasic() {
-        mode("basic")
+        mode("Basic")
         keys("1", "2", "+", "3", "=")
         expectText("15")
-        keys("C", "5", "÷", "0", "=")
+        keys("×", "2", "=")          // continues from the result
+        expectText("30")
+        keys("AC", "5", "0", "%", "=")
+        expectText("0.5")
+        keys("AC", "5", "÷", "0", "=")
         expectText("Division by zero")
     }
 
     func testScientific() {
-        mode("scientific")
+        mode("Scientific")
         keys("sin", "3", "0", ")", "+", "2", "xʸ", "3", "=")
         expectText("8.5")
     }
 
     func testFinancial() {
-        mode("financial")
+        mode("Financial")
         expectText("867.82")
     }
 
     func testProgrammer() {
-        mode("programmer")
+        mode("Programmer")
         keys("2", "5", "5", "=")
         expectText("FF")
     }
 
     func testUnits() {
-        mode("units")
+        mode("Unit Converter")
         expectText("0.6213711922 mi")
     }
 
     func testPreferencesPersistAcrossRelaunch() {
-        mode("programmer")
-        app.buttons["favorite"].tap()
+        mode("Programmer")
+        app.buttons["modeMenu"].tap()
+        app.buttons["Add to Favorites"].tap()
         app.terminate()
 
         app.launchArguments = []
         app.launch()
-        XCTAssertTrue(app.navigationBars["Programmer"].waitForExistence(timeout: 3))
-        XCTAssertEqual(app.buttons["favorite"].label, "Remove Programmer from favorites")
+        XCTAssertEqual(app.staticTexts["modeName"].label, "Programmer")
+        app.buttons["modeMenu"].tap()
+        XCTAssertTrue(app.buttons["Remove from Favorites"].waitForExistence(timeout: 3))
     }
 }

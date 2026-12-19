@@ -6,6 +6,8 @@ public struct ModeState: Equatable {
     public var expr = ""
     public var values: Values = [:]
     public var result: CalcResult?
+    /// True right after "=": the display shows the result; the next key decides continue vs. start over.
+    public var showingResult = false
 }
 
 /// App state shared by the iPhone and Mac apps. Knows modes only through `Mode`.
@@ -104,13 +106,51 @@ public final class CalculatorModel {
         switch key.action {
         case .clear: clear()
         case .back: backspace()
-        case .eval: recompute()
+        case .eval: evaluate()
+        case .negate: negate()
         case nil: insert(key.insert)
         }
     }
 
+    /// "=": evaluate and show the result.
+    public func evaluate() {
+        recompute()
+        update(current) { $0.showingResult = true }
+    }
+
     public func insert(_ text: String) {
-        update(current) { $0.expr += text }
+        let m = current
+        let policy: Continuation = if case .keypad(let k) = m.layout { k.continuation } else { .expression }
+        update(m) { s in
+            if s.showingResult {
+                s.showingResult = false
+                if Editing.continuesResult(text), case .success(_, let ans)? = s.result {
+                    s.expr = Editing.continuation(policy, expr: s.expr, ans: ans) + text
+                } else {
+                    s.expr = text // a digit/function after "=" starts a new calculation
+                }
+                s.result = nil
+            } else {
+                s.expr += text
+            }
+        }
+    }
+
+    /// ±: flip the sign of the current number (or of the result just shown).
+    public func negate() {
+        let m = current
+        let policy: Continuation = if case .keypad(let k) = m.layout { k.continuation } else { .expression }
+        update(m) { s in
+            if s.showingResult, case .success(_, let ans)? = s.result {
+                // Negate the shown value itself (no parentheses), e.g. -8 → 8.
+                if policy == .result, let ans { s.expr = ans } else {
+                    s.expr = Editing.continuation(policy, expr: s.expr, ans: ans)
+                }
+                s.showingResult = false
+                s.result = nil
+            }
+            s.expr = Editing.toggleSign(s.expr)
+        }
     }
 
     /// Hardware keyboard / paste: keep only characters the mode accepts.
@@ -121,9 +161,15 @@ public final class CalculatorModel {
         insert(filtered)
     }
 
-    public func backspace() { update(current) { if !$0.expr.isEmpty { $0.expr.removeLast() } } }
+    public func backspace() {
+        update(current) {
+            $0.showingResult = false
+            $0.result = nil
+            if !$0.expr.isEmpty { $0.expr.removeLast() }
+        }
+    }
 
-    public func clear() { update(current) { $0.expr = ""; $0.result = nil } }
+    public func clear() { update(current) { $0.expr = ""; $0.result = nil; $0.showingResult = false } }
 
     public func recompute(_ mode: (any Mode)? = nil) {
         let m = mode ?? current

@@ -162,15 +162,15 @@ public struct ProgrammerMode: Mode {
                       options: [Option("signed", "Signed"), Option("unsigned", "Unsigned")]),
             ],
             rows: [
-                [Self.digit("A"), Self.digit("B"), Key("AND", insert: "&", variant: .op), Key("OR", insert: "|", variant: .op), Key("C", action: .clear, a11y: "Clear", variant: .ctl)],
-                [Self.digit("C"), Self.digit("D"), Key("XOR", insert: "^", variant: .op), Key("NOT", insert: "~", variant: .op), Key("⌫", action: .back, a11y: "Delete", variant: .ctl)],
-                [Self.digit("E"), Self.digit("F"), Key("<<", a11y: "Shift left", variant: .op), Key(">>", a11y: "Shift right", variant: .op), Key("mod", insert: "%", a11y: "Modulo", variant: .op)],
+                [Self.digit("A"), Self.digit("B"), Key("AND", insert: "&", variant: .fn), Key("OR", insert: "|", variant: .fn), Key("AC", action: .clear, a11y: "All clear", variant: .ctl)],
+                [Self.digit("C"), Self.digit("D"), Key("XOR", insert: "^", variant: .fn), Key("NOT", insert: "~", variant: .fn), Key("⌫", action: .back, a11y: "Delete", variant: .ctl)],
+                [Self.digit("E"), Self.digit("F"), Key("<<", a11y: "Shift left", variant: .fn), Key(">>", a11y: "Shift right", variant: .fn), Key("mod", insert: "%", a11y: "Modulo", variant: .fn)],
                 [Self.digit("7"), Self.digit("8"), Self.digit("9"), Key("(", variant: .fn), Key(")", variant: .fn)],
                 [Self.digit("4"), Self.digit("5"), Self.digit("6"), Key("×", insert: "*", a11y: "Multiply", variant: .op), Key("÷", insert: "/", a11y: "Integer divide", variant: .op)],
                 [Self.digit("1"), Self.digit("2"), Self.digit("3"), Key("+", a11y: "Add", variant: .op), Key("−", insert: "-", a11y: "Subtract", variant: .op)],
                 [Self.digit("0"), Key("=", action: .eval, a11y: "Equals", variant: .eq, span: 4)],
             ],
-            allowedCharacters: "0123456789abcdefABCDEFxXoObB+-*/%&|^~<>() ×÷−"))
+            allowedCharacters: "0123456789abcdefABCDEFxXoObB+-*/%&|^~<>() ×÷−", continuation: .expression))
     }
 
     public func validate(_ input: ModeInput, settings: Settings) -> String? {

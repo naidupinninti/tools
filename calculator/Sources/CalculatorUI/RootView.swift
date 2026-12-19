@@ -1,125 +1,168 @@
 import CalculatorCore
 import SwiftUI
 
-/// Entry view for both apps. iPhone: mode chips + sheet settings. Mac: sidebar + Settings window.
+/// Entry view for both apps: one compact calculator; the mode menu sits top-right.
 public struct CalculatorRootView: View {
     @Bindable var model: CalculatorModel
+    @Environment(\.colorScheme) private var systemScheme
 
     public init(model: CalculatorModel) { self.model = model }
 
-    public var body: some View {
-        content
-            .preferredColorScheme(model.settings.theme.colorScheme)
-            #if os(macOS)
-            // preferredColorScheme doesn't reach every AppKit-backed surface; set the app appearance too.
-            .onChange(of: model.settings.theme, initial: true) { _, theme in
-                NSApp?.appearance = switch theme {
-                case .system: nil
-                case .light: NSAppearance(named: .aqua)
-                case .dark: NSAppearance(named: .darkAqua)
-                }
-            }
-            #endif
-    }
+    private var scheme: ColorScheme { model.settings.theme.colorScheme ?? systemScheme }
 
-    @ViewBuilder private var content: some View {
-        #if os(macOS)
-        NavigationSplitView {
-            List(selection: Binding(get: { model.currentID }, set: { if let id = $0 { model.select(id) } })) {
-                if !model.favoriteModes.isEmpty {
-                    Section("Favorites") { rows(model.favoriteModes) }
-                }
-                Section(model.favoriteModes.isEmpty ? "Modes" : "All modes") { rows(model.otherModes) }
-            }
-            .navigationSplitViewColumnWidth(min: 180, ideal: 200)
-        } detail: {
+    public var body: some View {
+        let palette = Palette.forScheme(scheme)
+        VStack(spacing: 0) {
+            #if os(iOS)
+            topBar
+            #endif
             ModeView(model: model)
                 .id(model.currentID)
-                .navigationTitle(model.current.name)
-                .navigationSubtitle(model.current.summary)
-                .toolbar { favoriteButton }
+        }
+        #if os(macOS)
+        .frame(width: macSize.width, height: macSize.height)
+        // The menu lives in the window's title bar, level with the traffic lights.
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) { ModeMenu(model: model, inToolbar: true) }
+        }
+        .modifier(TransparentToolbar())
+        #endif
+        .background(palette.background.ignoresSafeArea())
+        .environment(\.palette, palette)
+        .tint(palette.accent)
+        .preferredColorScheme(model.settings.theme.colorScheme)
+        #if os(macOS)
+        // preferredColorScheme doesn't reach every AppKit-backed surface; set the app appearance too.
+        .onChange(of: model.settings.theme, initial: true) { _, theme in
+            NSApp?.appearance = switch theme {
+            case .system: nil
+            case .light: NSAppearance(named: .aqua)
+            case .dark: NSAppearance(named: .darkAqua)
+            }
         }
         #else
-        NavigationStack {
-            VStack(spacing: 0) {
-                ModePicker(model: model)
-                ModeView(model: model).id(model.currentID)
+        .sheet(isPresented: $model.showSettings) {
+            NavigationStack {
+                CalculatorSettingsView(model: model)
+                    .navigationTitle("Settings")
+                    .toolbar { Button("Done") { model.showSettings = false } }
             }
-            .navigationTitle(model.current.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) { favoriteButton }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { model.showSettings = true } label: { Image(systemName: "gearshape") }
-                        .accessibilityLabel("Settings")
-                        .accessibilityIdentifier("settings")
-                }
-            }
-            .sheet(isPresented: $model.showSettings) {
-                NavigationStack {
-                    CalculatorSettingsView(model: model)
-                        .navigationTitle("Settings")
-                        .toolbar { Button("Done") { model.showSettings = false } }
-                }
-                .presentationDetents([.medium])
-            }
+            .presentationDetents([.medium])
         }
         #endif
     }
 
-    private func rows(_ modes: [any Mode]) -> some View {
-        ForEach(modes, id: \.id) { m in
-            Label(m.name, systemImage: m.symbol)
-                .tag(m.id)
-                .accessibilityIdentifier("mode.\(m.id)")
+    #if os(iOS)
+    private var topBar: some View {
+        HStack {
+            Text(model.current.name)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("modeName")
+            Spacer()
+            ModeMenu(model: model)
         }
+        .padding(.horizontal, 16)
+        .frame(height: 48)
     }
+    #endif
 
-    private var favoriteButton: some View {
-        let fav = model.isFavorite(model.currentID)
-        return Button { model.toggleFavorite() } label: {
-            Image(systemName: fav ? "star.fill" : "star").foregroundStyle(fav ? .yellow : .secondary)
+    #if os(macOS)
+    /// Window size follows the mode's layout (the window uses .contentSize resizability).
+    private var macSize: CGSize {
+        switch model.current.layout {
+        case .keypad(let k):
+            let cols = CGFloat(k.columns), rows = CGFloat(k.rows.count)
+            let width = cols * MacMetrics.key + (cols - 1) * MacMetrics.spacing + 2 * MacMetrics.padding
+            let fields: CGFloat = k.fields.isEmpty ? 0 : 40
+            // Modes with option fields tend to show several result lines (e.g. HEX/OCT/BIN).
+            let display: CGFloat = k.fields.isEmpty ? 112 : 168
+            let height = fields + display + rows * MacMetrics.key + (rows - 1) * MacMetrics.spacing + MacMetrics.padding
+            return CGSize(width: max(width, 240), height: height)
+        case .form:
+            return CGSize(width: 360, height: 480)
         }
-        .accessibilityLabel(fav ? "Remove \(model.current.name) from favorites" : "Add \(model.current.name) to favorites")
-        .accessibilityIdentifier("favorite")
     }
+    #endif
 }
 
-#if os(iOS)
-/// Horizontally scrolling mode chips; favorites first.
-struct ModePicker: View {
-    @Bindable var model: CalculatorModel
-
-    var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(model.orderedModes, id: \.id) { m in
-                        let selected = m.id == model.currentID
-                        Button { model.select(m.id) } label: {
-                            HStack(spacing: 4) {
-                                if model.isFavorite(m.id) { Image(systemName: "star.fill").font(.caption2) }
-                                Text(m.name)
-                            }
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 36)
-                            .background(selected ? Color.accentColor : Color.primary.opacity(0.07), in: Capsule())
-                            .foregroundStyle(selected ? .white : .primary)
-                        }
-                        .buttonStyle(.plain)
-                        .id(m.id)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                        .accessibilityIdentifier("mode.\(m.id)")
-                    }
-                }
-                .padding(.horizontal)
-                .padding(.vertical, 8)
-            }
-            .onAppear { proxy.scrollTo(model.currentID, anchor: .center) }
+#if os(macOS)
+/// Let the calculator background show through the title bar (macOS 15+; older systems keep the default bar).
+struct TransparentToolbar: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        } else {
+            content
         }
     }
 }
 #endif
+
+enum MacMetrics {
+    static let key: CGFloat = 48
+    static let spacing: CGFloat = 8
+    static let padding: CGFloat = 12
+}
+
+/// The top-right button: choose a calculator type, manage favorites, open settings.
+struct ModeMenu: View {
+    @Bindable var model: CalculatorModel
+    /// In the Mac title bar the system draws the round button; elsewhere we draw it.
+    var inToolbar = false
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        let selection = Binding(get: { model.currentID }, set: { model.select($0) })
+        Menu {
+            if !model.favoriteModes.isEmpty {
+                Picker("Favorites", selection: selection) {
+                    ForEach(model.favoriteModes, id: \.id) { m in Label(m.name, systemImage: m.symbol).tag(m.id) }
+                }
+                .pickerStyle(.inline)
+            }
+            Picker(model.favoriteModes.isEmpty ? "Calculator type" : "All types", selection: selection) {
+                ForEach(model.otherModes, id: \.id) { m in Label(m.name, systemImage: m.symbol).tag(m.id) }
+            }
+            .pickerStyle(.inline)
+            Divider()
+            let fav = model.isFavorite(model.currentID)
+            Button { model.toggleFavorite() } label: {
+                Label(fav ? "Remove from Favorites" : "Add to Favorites", systemImage: fav ? "star.slash" : "star")
+            }
+            #if os(macOS)
+            SettingsLink { Label("Settings…", systemImage: "gearshape") }
+            #else
+            Button { model.showSettings = true } label: { Label("Settings…", systemImage: "gearshape") }
+            #endif
+        } label: {
+            if inToolbar {
+                CalculatorGlyph()
+            } else {
+                CalculatorGlyph()
+                    .foregroundStyle(palette.display)
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(palette.function))
+                    .overlay(Circle().stroke(Color.white.opacity(0.12)))
+                    .contentShape(Circle())
+            }
+        }
+        .menuIndicator(.hidden)
+        .modifier(PlainMenuButton(enabled: !inToolbar))
+        .fixedSize()
+        .accessibilityLabel("Calculator type: \(model.current.name)")
+        .accessibilityIdentifier("modeMenu")
+        .help("Choose calculator type")
+    }
+}
+
+/// Outside the toolbar, drop the default bordered menu chrome so our round glyph button shows as drawn.
+struct PlainMenuButton: ViewModifier {
+    let enabled: Bool
+    func body(content: Content) -> some View {
+        if enabled { content.menuStyle(.button).buttonStyle(.plain) } else { content }
+    }
+}
 
 public struct CalculatorSettingsView: View {
     @Bindable var model: CalculatorModel

@@ -9,10 +9,10 @@ struct CalculatorMacApp: App {
 
     var body: some Scene {
         Window("Calculator", id: "main") {
-            CalculatorRootView(model: model)
-                .frame(minWidth: 620, minHeight: 600)
+            CalculatorRootView(model: model)   // sizes itself per mode
         }
-        .defaultSize(width: 760, height: 720)
+        .windowToolbarStyle(.unified(showsTitle: false))
+        .windowResizability(.contentSize)
         .commands { ModeCommands(model: model) }
 
         Settings {

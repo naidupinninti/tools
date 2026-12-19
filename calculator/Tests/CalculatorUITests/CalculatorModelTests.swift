@@ -31,9 +31,10 @@ import Testing
         let m = CalculatorModel(store: MemoryStore())
         for k in ["1", "2", "+", "3", "="] { m.press(key(m, k)) }
         #expect(m.state.result?.outputs?.first?.value == "15")
+        #expect(m.state.showingResult)
         m.press(key(m, "⌫"))
-        #expect(m.state.expr == "12+")
-        m.press(key(m, "C"))
+        #expect(m.state.expr == "12+" && !m.state.showingResult)
+        m.press(key(m, "AC"))
         #expect(m.state.expr.isEmpty && m.state.result == nil)
     }
 
@@ -45,7 +46,7 @@ import Testing
 
     @Test func modesKeepIndependentState() {
         let m = CalculatorModel(store: MemoryStore())
-        m.type("7*6"); m.recompute()
+        m.type("7*6"); m.evaluate()
         m.select("scientific")
         #expect(m.state.expr.isEmpty)
         m.select("basic")
@@ -98,5 +99,79 @@ import Testing
         m.setValue("base", "bin")
         #expect(key(m, "2").disabledWhen(m.state.values))
         #expect(m.state.result?.error?.contains("base 2") == true)
+    }
+
+    // MARK: Behaviour of the new keypad
+
+    @Test func operatorAfterEqualsContinuesFromResult() {
+        let m = CalculatorModel(store: MemoryStore())
+        for k in ["1", "2", "+", "3", "=", "×", "2", "="] { m.press(key(m, k)) }
+        #expect(m.state.result?.outputs?.first?.value == "30")
+        #expect(m.state.expr == "15*2")
+    }
+
+    @Test func continuationKeepsFullPrecision() {
+        let m = CalculatorModel(store: MemoryStore())
+        for k in ["1", "÷", "3", "=", "×", "3", "="] { m.press(key(m, k)) }
+        #expect(m.state.result?.outputs?.first?.value == "1")
+    }
+
+    @Test func digitAfterEqualsStartsFresh() {
+        let m = CalculatorModel(store: MemoryStore())
+        for k in ["1", "+", "1", "=", "7"] { m.press(key(m, k)) }
+        #expect(m.state.expr == "7")
+        #expect(!m.state.showingResult && m.state.result == nil)
+    }
+
+    @Test func percentKey() {
+        let m = CalculatorModel(store: MemoryStore())
+        for k in ["2", "0", "0", "×", "1", "0", "%", "="] { m.press(key(m, k)) }
+        #expect(m.state.result?.outputs?.first?.value == "20")
+    }
+
+    @Test func plusMinusKey() {
+        let m = CalculatorModel(store: MemoryStore())
+        for k in ["5", "±"] { m.press(key(m, k)) }
+        #expect(m.state.expr == "-5")
+        for k in ["+", "3", "±"] { m.press(key(m, k)) }
+        #expect(m.state.expr == "-5-3") // ± flips the operator in front of the current number
+        m.press(key(m, "="))
+        #expect(m.state.result?.outputs?.first?.value == "-8")
+        m.press(key(m, "±")) // negates the shown result
+        #expect(m.state.expr == "8")
+    }
+
+    @Test func errorThenDigitStartsFresh() {
+        let m = CalculatorModel(store: MemoryStore())
+        for k in ["5", "÷", "0", "="] { m.press(key(m, k)) }
+        #expect(m.state.result?.error == "Division by zero")
+        m.press(key(m, "+")) // no result to continue from → starts over
+        #expect(m.state.expr == "+")
+    }
+
+    @Test func scientificContinuesWithAns() {
+        let m = CalculatorModel(store: MemoryStore())
+        m.select("scientific")
+        m.type("sin(30)"); m.evaluate()
+        m.type("*4"); m.evaluate()
+        #expect(m.state.expr == "ans*4")
+        #expect(m.state.result?.outputs?.first?.value == "2")
+    }
+
+    @Test func programmerContinuesWithExpression() {
+        let m = CalculatorModel(store: MemoryStore())
+        m.select("programmer")
+        m.setValue("base", "hex")
+        m.type("ff&0f"); m.evaluate()
+        m.type("+1"); m.evaluate()
+        #expect(m.state.expr == "(ff&0f)+1")
+        #expect(m.state.result?.outputs?.first?.value == "16")
+    }
+
+    @Test func returnKeyPathEvaluates() {
+        let m = CalculatorModel(store: MemoryStore())
+        m.type("2+2")
+        m.evaluate()
+        #expect(m.state.showingResult && m.state.result?.outputs?.first?.value == "4")
     }
 }
