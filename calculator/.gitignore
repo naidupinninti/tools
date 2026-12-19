@@ -1,0 +1,8 @@
+.build/
+dist/
+DerivedData/
+*.xcodeproj/
+xcuserdata/
+.swiftpm/
+.DS_Store
+iOS/CalculatoriOS/Info.plist
