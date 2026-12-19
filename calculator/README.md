@@ -1,4 +1,4 @@
-# Calculator — native iPhone & Mac app
+# Naidu Calculator — native iPhone & Mac app
 
 One SwiftUI app that morphs into **Basic**, **Scientific**, **Financial** (EMI, compound interest, NPV, IRR),
 **Programmer** (hex/dec/oct/bin, bitwise, 8–64-bit) and **Unit Converter** modes.
@@ -43,8 +43,8 @@ scripts/                  build-mac.sh, make-icon.swift
 ## Build & test
 ```sh
 swift test                       # all unit + model tests
-scripts/build-mac.sh             # → dist/Calculator.app (universal, ad-hoc signed)
-open dist/Calculator.app
+scripts/build-mac.sh             # → "dist/Naidu Calculator.app" (universal, ad-hoc signed)
+open "dist/Naidu Calculator.app"
 
 # iPhone (needs Xcode from the App Store):
 brew install xcodegen
@@ -56,7 +56,7 @@ To run on your own iPhone: Xcode → target *Calculator* → Signing & Capabilit
 the install then expires after 7 days) → select your iPhone → Run. Change the bundle ID if Xcode says it's taken.
 
 With only Command Line Tools, the first `swift test` after a change occasionally fails with
-"plugin for module 'TestingMacros' not found"; rerunning passes (`build-mac.sh` retries once).
+"plugin for module 'TestingMacros' not found"; rerunning passes (`build-mac.sh` retries up to 3 times).
 
 The Mac build is ad-hoc signed, so it runs on the Mac that built it. Sharing it with other Macs needs a Developer ID
 certificate and notarization.

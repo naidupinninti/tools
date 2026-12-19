@@ -33,7 +33,7 @@ struct KeypadModeView: View {
 
     var body: some View {
         #if os(macOS)
-        content(keySize: MacMetrics.key, spacing: MacMetrics.spacing, mainFont: 44)
+        content(keySize: MacMetrics.keySize(columns: layout.columns), spacing: MacMetrics.spacing, mainFont: 48)
         #else
         GeometryReader { geo in
             let size = Self.keySize(for: layout, in: geo.size)

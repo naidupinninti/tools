@@ -73,12 +73,13 @@ public struct CalculatorRootView: View {
         switch model.current.layout {
         case .keypad(let k):
             let cols = CGFloat(k.columns), rows = CGFloat(k.rows.count)
-            let width = cols * MacMetrics.key + (cols - 1) * MacMetrics.spacing + 2 * MacMetrics.padding
+            let key = MacMetrics.keySize(columns: k.columns)
+            let width = cols * key + (cols - 1) * MacMetrics.spacing + 2 * MacMetrics.padding
             let fields: CGFloat = k.fields.isEmpty ? 0 : 40
             // Modes with option fields tend to show several result lines (e.g. HEX/OCT/BIN).
             let display: CGFloat = k.fields.isEmpty ? 112 : 168
-            let height = fields + display + rows * MacMetrics.key + (rows - 1) * MacMetrics.spacing + MacMetrics.padding
-            return CGSize(width: max(width, 240), height: height)
+            let height = fields + display + rows * key + (rows - 1) * MacMetrics.spacing + MacMetrics.padding
+            return CGSize(width: width, height: height)
         case .form:
             return CGSize(width: 360, height: 480)
         }
@@ -103,6 +104,14 @@ enum MacMetrics {
     static let key: CGFloat = 48
     static let spacing: CGFloat = 8
     static let padding: CGFloat = 12
+    /// Narrowest window that still shows the full title ("Naidu Calculator") beside the traffic lights and menu button.
+    static let minWidth: CGFloat = 280
+
+    /// Keys grow when a narrow keypad (e.g. 4 columns) would make the window thinner than `minWidth`.
+    static func keySize(columns: Int) -> CGFloat {
+        let c = CGFloat(columns)
+        return max(key, ((minWidth - 2 * padding - (c - 1) * spacing) / c).rounded(.down))
+    }
 }
 
 /// The top-right button: choose a calculator type, manage favorites, open settings.

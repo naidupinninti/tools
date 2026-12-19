@@ -8,10 +8,10 @@ struct CalculatorMacApp: App {
     private let model = CalculatorModel()
 
     var body: some Scene {
-        Window("Calculator", id: "main") {
+        Window("Naidu Calculator", id: "main") {
             CalculatorRootView(model: model)   // sizes itself per mode
         }
-        .windowToolbarStyle(.unified(showsTitle: false))
+        .windowToolbarStyle(.unified(showsTitle: true))
         .windowResizability(.contentSize)
         .commands { ModeCommands(model: model) }
 

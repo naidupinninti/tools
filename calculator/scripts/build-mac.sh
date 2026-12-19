@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
-# Builds dist/Calculator.app (release, universal arm64+x86_64 when possible), ad-hoc signed.
+# Builds "dist/Naidu Calculator.app" (release, universal arm64+x86_64 when possible), ad-hoc signed.
 # Needs only Command Line Tools. Usage: scripts/build-mac.sh [--skip-tests]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-APP=dist/Calculator.app
+APP_NAME="${APP_NAME:-Naidu Calculator}"
+APP="dist/${APP_NAME}.app"
 BUNDLE_ID="${BUNDLE_ID:-io.github.naidupinninti.calculator}"
 VERSION="${VERSION:-1.0.0}"
 BUILD="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 
 # Command Line Tools sometimes fails to load the Swift Testing macro plugin on the first
-# compile after a change ("plugin for module 'TestingMacros' not found"); one retry clears it.
+# compiles after a change ("plugin for module 'TestingMacros' not found"); retrying clears it.
+# Genuine test failures fail every attempt, so the build still stops on them.
 if [[ "${1:-}" != "--skip-tests" ]]; then
-  swift test || { echo "Retrying tests once (CLT macro-plugin flake)…"; swift test; }
+  for attempt in 1 2 3; do
+    swift test && break
+    [[ $attempt == 3 ]] && { echo "Tests failed after 3 attempts"; exit 1; }
+    echo "Retrying tests (attempt $((attempt + 1))/3; CLT macro-plugin flake)…"
+  done
 fi
 
 swift build -c release --product CalculatorMac --arch arm64 --arch x86_64 2>/dev/null \
@@ -20,7 +26,7 @@ swift build -c release --product CalculatorMac --arch arm64 --arch x86_64 2>/dev
 BIN="$(swift build -c release --product CalculatorMac --show-bin-path 2>/dev/null)/CalculatorMac"
 [[ -x "$BIN" ]] || BIN="$(find .build -path '*release/CalculatorMac' -type f -perm -111 | head -1)"
 
-rm -rf "$APP"
+rm -rf "$APP" dist/Calculator.app   # also drop the bundle name used before the rename
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Calculator"
 
@@ -39,8 +45,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleName</key><string>Calculator</string>
-  <key>CFBundleDisplayName</key><string>Calculator</string>
+  <key>CFBundleName</key><string>${APP_NAME}</string>
+  <key>CFBundleDisplayName</key><string>${APP_NAME}</string>
   <key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
   <key>CFBundleExecutable</key><string>Calculator</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>

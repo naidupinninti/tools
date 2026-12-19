@@ -22,7 +22,7 @@ targets:
     info:
       path: CalculatoriOS/Info.plist
       properties:
-        CFBundleDisplayName: Calculator
+        CFBundleDisplayName: Naidu Calculator
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
