@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@google-cloud/bigquery": "9.7.2",
     "express": "5.3.0",
     "yahoo-finance2": "4.0.6"
   },

@@ -1,9 +1,11 @@
 import express, { type Request, type Response } from "express";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { parseSymbolList } from "./symbols.js";
+import { isWellFormedSymbol, normalizeSymbol, parseSymbolList } from "./symbols.js";
 import { ProviderError } from "./providers/types.js";
 import type { QuoteService } from "./quoteService.js";
+import type { WatchlistEntry, WatchlistStore } from "./storage/types.js";
+import type { GuardedResult } from "./recorder.js";
 
 export interface AppOptions {
   service: QuoteService;
@@ -11,6 +13,29 @@ export interface AppOptions {
   maxSymbols: number;
   /** Folder with the built frontend (served in production if it exists). */
   staticDir?: string;
+  /** When set, the watchlist is synced server-side (used by the cloud recorder). */
+  watchlistStore?: WatchlistStore;
+  /**
+   * When set, POST /internal/record records one minute of ticks. Called by
+   * Cloud Scheduler; protected by Cloud Run IAM (only invokers can reach it).
+   */
+  recorder?: () => Promise<GuardedResult>;
+}
+
+/** Validates a PUT /api/watchlist body. Returns an error message or the entries. */
+export function parseWatchlistBody(body: unknown, max: number): WatchlistEntry[] | string {
+  const items = (body as { items?: unknown } | null)?.items;
+  if (!Array.isArray(items)) return "Body must be { items: [{ symbol, name }] }";
+  if (items.length > max) return `At most ${max} symbols`;
+  const out: WatchlistEntry[] = [];
+  for (const it of items) {
+    const symbol = normalizeSymbol(String((it as { symbol?: unknown })?.symbol ?? ""));
+    if (!isWellFormedSymbol(symbol)) return `Invalid symbol "${symbol}"`;
+    if (out.some((e) => e.symbol === symbol)) continue;
+    const rawName = (it as { name?: unknown }).name;
+    out.push({ symbol, name: typeof rawName === "string" ? rawName.slice(0, 200) : null });
+  }
+  return out;
 }
 
 function readSymbols(req: Request, res: Response, max: number): string[] | null {
@@ -27,9 +52,10 @@ function readSymbols(req: Request, res: Response, max: number): string[] | null 
   return symbols;
 }
 
-export function createApp({ service, providerName, maxSymbols, staticDir }: AppOptions) {
+export function createApp({ service, providerName, maxSymbols, staticDir, watchlistStore, recorder }: AppOptions) {
   const app = express();
   app.disable("x-powered-by");
+  app.use(express.json({ limit: "32kb" }));
 
   app.get("/health", (_req, res) => {
     res.json({ ok: true, provider: providerName });
@@ -57,6 +83,45 @@ export function createApp({ service, providerName, maxSymbols, staticDir }: AppO
       res.status(503).json({ error: `Could not validate symbols right now: ${message}` });
     }
   });
+
+  app.get("/api/watchlist", async (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (!watchlistStore) return void res.json({ enabled: false, items: [] });
+    try {
+      res.json({ enabled: true, items: await watchlistStore.list() });
+    } catch (err) {
+      console.error("watchlist read failed", err);
+      res.status(503).json({ error: "Could not read the cloud watchlist" });
+    }
+  });
+
+  app.put("/api/watchlist", async (req, res) => {
+    if (!watchlistStore) return void res.status(404).json({ error: "Cloud watchlist sync is not enabled" });
+    const parsed = parseWatchlistBody(req.body, maxSymbols);
+    if (typeof parsed === "string") return void res.status(400).json({ error: parsed });
+    try {
+      await watchlistStore.replace(parsed);
+      res.json({ ok: true, count: parsed.length });
+    } catch (err) {
+      console.error("watchlist write failed", err);
+      res.status(503).json({ error: "Could not save the cloud watchlist" });
+    }
+  });
+
+  if (recorder) {
+    app.post("/internal/record", async (_req, res) => {
+      try {
+        const result = await recorder();
+        console.log(JSON.stringify({ severity: "INFO", message: "record", ...result }));
+        res.json(result);
+      } catch (err) {
+        const error = err instanceof Error ? err.message : String(err);
+        console.error(JSON.stringify({ severity: "ERROR", message: "record failed", error }));
+        // 500 lets Cloud Scheduler log the failure; the next minute runs regardless.
+        res.status(500).json({ status: "error", error });
+      }
+    });
+  }
 
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: "Not found" });

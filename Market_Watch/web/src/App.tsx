@@ -1,5 +1,5 @@
-import { useCallback, useRef, useState } from "react";
-import { ApiError, fetchQuotes } from "./lib/api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError, fetchQuotes, getServerWatchlist, putServerWatchlist } from "./lib/api";
 import { formatTime } from "./lib/format";
 import {
   notificationPermission,
@@ -82,6 +82,41 @@ export function App() {
 
   const symbols = watchlist.map((w) => w.symbol);
   const pollKey = [...symbols].sort().join(",");
+
+  // ---- cloud watchlist sync (only when the server has it enabled) ----
+  // On load: an empty browser adopts the server's list; otherwise the browser
+  // (single user) is the source of truth and is pushed to the server.
+  const [cloud, setCloud] = useState<"off" | "syncing" | "synced" | "error">("off");
+  const cloudReady = useRef(false);
+  useEffect(() => {
+    let cancelled = false;
+    getServerWatchlist()
+      .then((srv) => {
+        if (cancelled || !srv.enabled) return;
+        if (listRef.current.length === 0 && srv.items.length > 0) {
+          updateList(() => srv.items.map((i): WatchItem => ({ symbol: i.symbol, name: i.name, side: "long", stop: null, target: null })));
+        }
+        cloudReady.current = true;
+        setCloud("syncing");
+      })
+      .catch(() => !cancelled && setCloud("off"));
+    return () => {
+      cancelled = true;
+    };
+  }, [updateList]);
+
+  const syncKey = symbols.join(",");
+  useEffect(() => {
+    if (!cloudReady.current || cloud === "off") return;
+    const t = setTimeout(() => {
+      setCloud("syncing");
+      putServerWatchlist(listRef.current.map((w) => ({ symbol: w.symbol, name: w.name })))
+        .then(() => setCloud("synced"))
+        .catch(() => setCloud("error"));
+    }, 400);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [syncKey, cloud === "off"]);
 
   usePolling(
     async () => {
@@ -183,6 +218,15 @@ export function App() {
             <span className="pill">Loading…</span>
           )}
           <div className="muted small">Refreshes every {Math.round(REFRESH_MS / 1000)}s while this tab is visible</div>
+          {cloud !== "off" && (
+            <div className={`small ${cloud === "error" ? "down" : "muted"}`}>
+              {cloud === "error"
+                ? "⚠ Cloud watchlist sync failed — minute recording may use an old list"
+                : cloud === "synced"
+                  ? "☁ Watchlist synced · recorded every minute during market hours"
+                  : "☁ Syncing watchlist…"}
+            </div>
+          )}
         </div>
       </header>
 

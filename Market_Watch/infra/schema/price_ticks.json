@@ -1,0 +1,14 @@
+[
+  {"name": "symbol",       "type": "STRING",    "mode": "REQUIRED", "description": "Ticker, upper-case"},
+  {"name": "minute_ts",    "type": "TIMESTAMP", "mode": "REQUIRED", "description": "Start of the UTC minute this snapshot belongs to (unique with symbol)"},
+  {"name": "price",        "type": "FLOAT64",   "mode": "REQUIRED", "description": "Last trade price at snapshot time"},
+  {"name": "change",       "type": "FLOAT64",   "mode": "NULLABLE", "description": "Change vs previous close"},
+  {"name": "change_pct",   "type": "FLOAT64",   "mode": "NULLABLE", "description": "Percent change vs previous close"},
+  {"name": "day_high",     "type": "FLOAT64",   "mode": "NULLABLE"},
+  {"name": "day_low",      "type": "FLOAT64",   "mode": "NULLABLE"},
+  {"name": "volume",       "type": "INT64",     "mode": "NULLABLE", "description": "Cumulative regular-session volume"},
+  {"name": "market_state", "type": "STRING",    "mode": "REQUIRED", "description": "open | pre | post | closed | unknown"},
+  {"name": "price_time",   "type": "TIMESTAMP", "mode": "NULLABLE", "description": "Provider timestamp of the trade behind price"},
+  {"name": "currency",     "type": "STRING",    "mode": "NULLABLE"},
+  {"name": "recorded_at",  "type": "TIMESTAMP", "mode": "REQUIRED", "description": "When the recorder wrote the row"}
+]
