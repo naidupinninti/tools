@@ -201,20 +201,42 @@ with an empty browser watchlist and loads the list stored in BigQuery. After
 that, the browser's list is the source of truth and is pushed to BigQuery on
 every change.
 
-> **Want a plain browser URL with Google sign-in instead?** Identity-Aware Proxy
-> needs a one-time manual step for projects that aren't in a Google Workspace
-> organization. In the Cloud Console, go to **Google Auth Platform**, create an
-> **External** consent screen with yourself as a test user, then create an
-> OAuth client of type **Web application**. Then go to **Security → Identity-Aware
-> Proxy**, enable IAP for the `market-watch` service and attach that client.
-> Finally, redeploy with `ACCESS_MODE=iap`.
+#### Plain browser link with Google sign-in (IAP)
+
+Instead of the proxy, the service can sit behind Identity-Aware Proxy, so the
+service URL opens directly after Google sign-in. Projects outside a Google
+Workspace organization need a one-time manual setup:
+
+1. In the Cloud Console for **your project**, go to **Google Auth Platform**.
+   Fill in **Branding**. Under **Audience**, choose **External**, leave it in
+   **Testing** and add yourself as a test user.
+2. Under **Clients**, create an OAuth client of type **Web application**.
+   Its Client ID must start with your project number.
+3. Deploy once with IAP turned on, so the service appears on the IAP page:
+   ```bash
+   PROJECT_ID=… ALLOWED_USER=you@gmail.com ACCESS_MODE=iap \
+     IAP_CLIENT_ID=<client id> infra/deploy.sh
+   ```
+4. Go to **Security → Identity-Aware Proxy**, open the settings for the
+   `market-watch` service, choose a **custom OAuth client**, and enter the
+   Client ID and secret. Keep the secret in the Console; nothing in this repo
+   stores it.
+5. On the OAuth client, add the redirect URI
+   `https://iap.googleapis.com/v1/oauth/clientIds/<client id>:handleRedirect`.
+
+Until step 4 is done, the URL shows "Empty Google Account OAuth client
+ID(s)/secret(s)". In IAP mode the deploy script also lets the per-minute
+scheduler through IAP, with its token issued for `IAP_CLIENT_ID`. Without that,
+recording would stop silently. Always pass the same `ACCESS_MODE` and
+`IAP_CLIENT_ID` when you redeploy. A deploy without them switches the service
+back to private (proxy) mode.
 
 ### Scripts (`infra/`)
 
 | Script | What it does |
 |---|---|
 | `PROJECT_ID=… infra/setup.sh` | One-time and safe to re-run: enables APIs; creates the BigQuery dataset, tables and view, the Artifact Registry repo, and two service accounts. Grants least-privilege access: the runner can edit only the `market_watch` dataset. |
-| `PROJECT_ID=… ALLOWED_USER=you@gmail.com infra/deploy.sh` | Builds with Cloud Build and deploys the Cloud Run service (private, max 1 instance) and the every-minute Cloud Scheduler job. `SKIP_BUILD=1 TAG=…` reuses an existing image. |
+| `PROJECT_ID=… ALLOWED_USER=you@gmail.com infra/deploy.sh` | Builds with Cloud Build and deploys the Cloud Run service (private, max 1 instance) and the every-minute Cloud Scheduler job. `SKIP_BUILD=1 TAG=…` reuses an existing image. `ACCESS_MODE=iap IAP_CLIENT_ID=…` puts it behind IAP (see above). |
 | `PROJECT_ID=… infra/teardown.sh` | Removes the scheduler and service. Data is **kept** unless `DELETE_DATA=yes`. |
 
 Credentials come from the service accounts attached to Cloud Run. No key files exist anywhere.
