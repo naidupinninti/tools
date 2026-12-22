@@ -223,6 +223,10 @@ Always query the `price_ticks_clean` view, not the raw table.
 | Data stale pill in the browser | Network down, or upstream failing and backing off | The response's `upstream.error` is shown in the banner; server logs show provider errors. |
 | A ticker shows "not found" but it exists | Yahoo answered without it (renamed/delisted, or Yahoo glitch) | `GET /api/quotes?symbols=X` locally; compare with Yahoo's website. |
 | Chart says "Recorded prices start …" | BigQuery doesn't cover the whole range yet; online data used | Expected until enough history is recorded. |
+| No phone alerts; startup line says `push: off` | VAPID secrets missing or not attached | `gcloud secrets list`; run `setup.sh`, then redeploy. |
+| Logs show `push` with `removed: 1` | The device unsubscribed or the app was removed from its Home Screen | Expected; turn alerts on again on that device. |
+| Logs show `push: send failed (403)` | VAPID key/subject mismatch (keys rotated, or a bad `VAPID_SUBJECT`) | Subject must be the https service URL; after rotating keys every device must turn alerts on again. |
+| Logs show `alerts: … failed` | A BigQuery write for alerts failed; the in-memory state is still right until the next restart | Check the BigQuery error; the next change of that ticker rewrites the row. |
 | `bq`/`gcloud` print urllib3 warnings | Local SDK packaging | Harmless. |
 
 ### Reproduce a problem locally
@@ -244,6 +248,12 @@ Always query the `price_ticks_clean` view, not the raw table.
 - Scripts assume the project ID `market-watch-fr299` in examples; pass
   `PROJECT_ID` for any other project (`infra/config.sh` holds every other name).
 - The `bq` CLI on some machines prints `RequestsDependencyWarning`; harmless.
+- Cloud alerts rely on **one** Cloud Run instance (alert state in memory). Raising
+  `--max-instances` above 1 would need the fire-once check moved into the
+  database (e.g. a conditional `UPDATE … WHERE state = 'armed'`).
+- Push can't be tested end to end locally (no BigQuery, and iPhone push needs
+  the deployed https app). Unit tests cover it with a fake sender; on a device,
+  use **Send test notification**.
 
 ## Cost and budget
 

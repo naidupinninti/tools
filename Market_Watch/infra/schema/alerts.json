@@ -1,0 +1,9 @@
+[
+  {"name": "symbol", "type": "STRING", "mode": "REQUIRED", "description": "Ticker, upper-case; one row per ticker"},
+  {"name": "side", "type": "STRING", "mode": "REQUIRED", "description": "long | short"},
+  {"name": "stop_level", "type": "FLOAT64", "mode": "NULLABLE"},
+  {"name": "stop_state", "type": "STRING", "mode": "NULLABLE", "description": "armed | triggered | disarmed"},
+  {"name": "target_level", "type": "FLOAT64", "mode": "NULLABLE"},
+  {"name": "target_state", "type": "STRING", "mode": "NULLABLE", "description": "armed | triggered | disarmed"},
+  {"name": "updated_at", "type": "TIMESTAMP", "mode": "REQUIRED"}
+]

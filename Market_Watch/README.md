@@ -121,6 +121,7 @@ npm install
 | `ALPACA_API_KEY_ID`, `ALPACA_API_SECRET_KEY` | — | server | Alpaca keys. When both are set, Alpaca is the automatic backup. **Secret: `.env` or Secret Manager only.** |
 | `BACKUP_PROVIDER` | `alpaca` if keys are set | server | `off` disables the backup |
 | `ALPACA_DATA_URL`, `ALPACA_TRADING_URL` | `https://data.alpaca.markets`, `https://paper-api.alpaca.markets` | server | Alpaca hosts. Live-trading keys need `ALPACA_TRADING_URL=https://api.alpaca.markets`. |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | — | server | Web Push for alerts with the app closed (cloud only). Keys come from Secret Manager (`setup.sh` creates them); `deploy.sh` sets the subject to the service URL. **Secret.** |
 | `VITE_REFRESH_INTERVAL_MS` | `15000` | web (build time) | Polling interval while the tab is visible |
 
 No secrets are needed for Yahoo. The Alpaca keys go in `.env` (which is
@@ -226,6 +227,15 @@ online source, which shows the last session that traded. Yahoo keeps 1-minute
 bars for only a few weeks, so minutes that were never recorded can't be
 recovered later.
 
+## iPhone and phone alerts
+
+The cloud app works as an iPhone **Home Screen app** (iOS 16.4+), with a phone
+layout and push notifications for stop/target alerts while the app is closed:
+the server checks alerts every minute during regular market hours and sends them
+to every device where **Turn on alerts on this device** was tapped. Steps for
+users: [docs/user-guide.md §10](docs/user-guide.md#10-on-iphone-home-screen-app-and-phone-alerts).
+How it works: [docs/how-it-works.md](docs/how-it-works.md#cloud-alerts-server-side-checks-and-push).
+
 ## Tests
 
 `npm test` runs 155 tests covering:
@@ -292,7 +302,7 @@ ORDER BY minute_ts;
 
 ### Opening the deployed app
 
-The app is **private**: only `naidupinninti@gmail.com` may call it, and anonymous requests get HTTP 403.
+The app is **private**: only the Google account in `ALLOWED_USER` may call it, and anonymous requests get HTTP 403.
 
 ```bash
 gcloud run services proxy market-watch --project market-watch-fr299 --region us-central1 --port 8080
@@ -367,10 +377,10 @@ Google credentials come from the service accounts attached to Cloud Run. No key 
 - **Rate limits.** Yahoo throttles heavy use (HTTP 429). The server batches symbols, caches results and backs off, but many tabs or users behind one IP can still be throttled. With Alpaca keys set, the app switches to Alpaca; without them, the UI shows a banner and the stale indicator.
 - **Backup prices are IEX-only.** On the free plan, Alpaca's live prices come from one exchange (see "Backup data source").
 - **Terms of service.** Automated access to Yahoo Finance may conflict with Yahoo's terms. This project is for personal, non-commercial use. For anything else, use a licensed provider through a new `MarketDataProvider` adapter.
-- **Alerts only run while the tab is open.** Evaluation happens in the browser. If the page is closed, nothing is monitored. While the tab is hidden, polling pauses, so alerts can't fire until you return. On return the app refreshes immediately and fires for any level breached at that moment, but it can't detect a price that crossed and came back while it was paused.
+- **Alerts with the page closed: cloud only, once a minute, regular hours.** Locally, alerts are evaluated only in the open browser tab (polling pauses while it's hidden). In the cloud, the server also checks them once a minute, 9:30–16:00 ET on weekdays, and sends Web Push to devices with alerts on (iPhone: Home Screen app, iOS 16.4+). A price that crosses and comes back within a minute, outside those hours with no page open, is missed.
 - **Polling, not streaming.** A price that moves through a level and back within one refresh interval is missed.
 - **Extended hours.** Alerts use the most recent trade, including pre-/post-market. That price can sit outside the regular-session day high/low shown in the row.
-- **Single user, one browser.** Data lives in this browser's `localStorage`. It doesn't sync across devices and is lost if site data is cleared.
+- **Single user.** Locally, data lives in this browser's `localStorage`. In the cloud, the watchlist, alerts and alert history are shared by all your devices.
 - **Delisted symbols** look the same as unknown symbols to Yahoo, so both are reported as "not found (invalid or delisted)".
 
 ## Assumptions made for unresolved placeholders

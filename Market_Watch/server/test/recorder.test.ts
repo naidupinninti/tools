@@ -122,3 +122,30 @@ describe("createGuardedRecorder", () => {
     expect(upserts[0]!.rows[0]!.recorded_at.toISOString()).toBe("2026-12-21T15:31:03.000Z");
   });
 });
+
+describe("recordOnce: server-side alert hook", () => {
+  it("passes only regular-session quotes to the alert check and reports how many fired", async () => {
+    const { deps, upserts } = setup(["AAPL", "MSFT"], [q("AAPL", "open", 150), q("MSFT", "post", 400)]);
+    const onOpenQuotes = vi.fn(async (quotes: Quote[]) => quotes.length);
+    const r = await recordOnce({ ...deps, onOpenQuotes });
+    expect(onOpenQuotes.mock.calls[0]![0].map((x) => x.symbol)).toEqual(["AAPL"]);
+    expect(r).toMatchObject({ status: "recorded", recorded: ["AAPL"], alertsFired: 1 });
+    expect(upserts).toHaveLength(1);
+  });
+
+  it("isn't called when the market is closed", async () => {
+    const { deps } = setup(["AAPL"], [q("AAPL", "closed")]);
+    const onOpenQuotes = vi.fn(async () => 0);
+    expect((await recordOnce({ ...deps, onOpenQuotes })).status).toBe("market_closed");
+    expect(onOpenQuotes).not.toHaveBeenCalled();
+  });
+
+  it("still records when the alert check fails", async () => {
+    const { deps, upserts } = setup(["AAPL"], [q("AAPL")]);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const r = await recordOnce({ ...deps, onOpenQuotes: async () => { throw new Error("boom"); } });
+    expect(r).toMatchObject({ status: "recorded", alertsFired: 0 });
+    expect(upserts).toHaveLength(1);
+  });
+});
+

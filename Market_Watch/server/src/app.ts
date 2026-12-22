@@ -8,6 +8,9 @@ import type { WatchlistEntry, WatchlistStore } from "./storage/types.js";
 import type { GuardedResult } from "./recorder.js";
 import type { HistoryService } from "./history/historyService.js";
 import { isRange } from "./history/market.js";
+import type { AlertService } from "./alerts/alertService.js";
+import type { AlertItem, Level, LevelKind, Side } from "./alerts/types.js";
+import type { PushService } from "./push/pushService.js";
 
 export interface AppOptions {
   service: QuoteService;
@@ -24,6 +27,40 @@ export interface AppOptions {
   recorder?: () => Promise<GuardedResult>;
   /** Price history for the chart panel (recorded in BigQuery, else online). */
   history?: HistoryService;
+  /** Server-side stop/target alerts (cloud mode). */
+  alerts?: AlertService;
+  /** Web Push to subscribed devices (needs alerts and VAPID keys). */
+  push?: PushService;
+}
+
+const MAX_PRICE = 1e9;
+
+function parsePrice(v: unknown): number | null | undefined {
+  if (v === null || v === undefined || v === "") return null;
+  return typeof v === "number" && Number.isFinite(v) && v > 0 && v < MAX_PRICE ? v : undefined;
+}
+const isSide = (v: unknown): v is Side => v === "long" || v === "short";
+const isKind = (v: unknown): v is LevelKind => v === "stop" || v === "target";
+
+/** Validates one browser alert for POST /api/alerts/import. */
+export function parseImportedItem(raw: unknown): Omit<AlertItem, "updatedAt"> | string {
+  const r = raw as { symbol?: unknown; side?: unknown; stop?: unknown; target?: unknown } | null;
+  const symbol = normalizeSymbol(String(r?.symbol ?? ""));
+  if (!isWellFormedSymbol(symbol)) return `Invalid symbol "${symbol}"`;
+  if (!isSide(r?.side)) return "side must be long or short";
+  const level = (x: unknown): Level | null | string => {
+    if (x === null || x === undefined) return null;
+    const l = x as { value?: unknown; state?: unknown };
+    const value = parsePrice(l.value);
+    if (typeof value !== "number") return "level value must be a positive number";
+    if (l.state !== "armed" && l.state !== "triggered" && l.state !== "disarmed") return "level state is invalid";
+    return { value, state: l.state };
+  };
+  const stop = level(r?.stop);
+  const target = level(r?.target);
+  if (typeof stop === "string") return stop;
+  if (typeof target === "string") return target;
+  return { symbol, side: r!.side as Side, stop, target };
 }
 
 /** Validates a PUT /api/watchlist body. Returns an error message or the entries. */
@@ -56,7 +93,7 @@ function readSymbols(req: Request, res: Response, max: number): string[] | null 
   return symbols;
 }
 
-export function createApp({ service, providerName, maxSymbols, staticDir, watchlistStore, recorder, history }: AppOptions) {
+export function createApp({ service, providerName, maxSymbols, staticDir, watchlistStore, recorder, history, alerts, push }: AppOptions) {
   const app = express();
   app.disable("x-powered-by");
   app.use(express.json({ limit: "32kb" }));
@@ -124,12 +161,167 @@ export function createApp({ service, providerName, maxSymbols, staticDir, watchl
     if (typeof parsed === "string") return void res.status(400).json({ error: parsed });
     try {
       await watchlistStore.replace(parsed);
+      // Alerts for removed tickers go too, so the server stops checking them.
+      await alerts?.prune(parsed.map((e) => e.symbol));
       res.json({ ok: true, count: parsed.length });
     } catch (err) {
       console.error("watchlist write failed", err);
       res.status(503).json({ error: "Could not save the cloud watchlist" });
     }
   });
+
+  // ---- Server-side alerts --------------------------------------------------
+  // All handlers share one error path: a store outage is a 503, not a crash.
+  const alertRoute =
+    (fn: (req: Request, res: Response, svc: AlertService) => Promise<void>) => async (req: Request, res: Response) => {
+      res.set("Cache-Control", "no-store");
+      if (!alerts) return void res.status(404).json({ error: "Cloud alerts are not enabled" });
+      try {
+        await fn(req, res, alerts);
+      } catch (err) {
+        console.error("alerts request failed", err);
+        res.status(503).json({ error: "Cloud alerts are unavailable right now" });
+      }
+    };
+
+  app.get("/api/alerts", async (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (!alerts) return void res.json({ enabled: false, items: [], events: [] });
+    try {
+      res.json({ enabled: true, ...(await alerts.list()) });
+    } catch (err) {
+      console.error("alerts read failed", err);
+      res.status(503).json({ error: "Could not read cloud alerts" });
+    }
+  });
+
+  app.put(
+    "/api/alerts/:symbol",
+    alertRoute(async (req, res, svc) => {
+      const symbol = normalizeSymbol(String(req.params.symbol));
+      const { side, stop, target } = (req.body ?? {}) as { side?: unknown; stop?: unknown; target?: unknown };
+      const s = parsePrice(stop);
+      const t = parsePrice(target);
+      if (!isWellFormedSymbol(symbol)) return void res.status(400).json({ error: "Invalid symbol" });
+      if (!isSide(side)) return void res.status(400).json({ error: "side must be long or short" });
+      if (s === undefined || t === undefined) return void res.status(400).json({ error: "stop and target must be positive numbers or null" });
+      res.json({ item: await svc.setLevels(symbol, side, s, t) });
+    }),
+  );
+
+  app.post(
+    "/api/alerts/:symbol/state",
+    alertRoute(async (req, res, svc) => {
+      const symbol = normalizeSymbol(String(req.params.symbol));
+      const { kind, state } = (req.body ?? {}) as { kind?: unknown; state?: unknown };
+      if (!isKind(kind) || (state !== "armed" && state !== "disarmed")) {
+        return void res.status(400).json({ error: "Body must be { kind: stop|target, state: armed|disarmed }" });
+      }
+      const item = await svc.setState(symbol, kind, state);
+      if (!item) return void res.status(404).json({ error: `No ${kind} level set for ${symbol}` });
+      res.json({ item });
+    }),
+  );
+
+  app.post(
+    "/api/alerts/import",
+    alertRoute(async (req, res, svc) => {
+      const raw = (req.body as { items?: unknown } | null)?.items;
+      if (!Array.isArray(raw) || raw.length > maxSymbols) return void res.status(400).json({ error: "Body must be { items: [...] }" });
+      const items = [];
+      for (const r of raw) {
+        const parsed = parseImportedItem(r);
+        if (typeof parsed === "string") return void res.status(400).json({ error: parsed });
+        items.push(parsed);
+      }
+      res.json(await svc.importItems(items));
+    }),
+  );
+
+  app.post(
+    "/api/alerts/fire",
+    alertRoute(async (req, res, svc) => {
+      const { symbol: rawSymbol, kind, level, price } = (req.body ?? {}) as Record<string, unknown>;
+      const symbol = normalizeSymbol(String(rawSymbol ?? ""));
+      const lv = parsePrice(level);
+      const pr = parsePrice(price);
+      if (!isWellFormedSymbol(symbol) || !isKind(kind) || typeof lv !== "number" || typeof pr !== "number") {
+        return void res.status(400).json({ error: "Body must be { symbol, kind, level, price }" });
+      }
+      res.json(await svc.fire(symbol, kind, lv, pr, "browser"));
+    }),
+  );
+
+  app.delete(
+    "/api/alerts/events",
+    alertRoute(async (_req, res, svc) => {
+      await svc.clearEvents();
+      res.json({ ok: true });
+    }),
+  );
+
+  // ---- Web Push --------------------------------------------------------------
+  app.get("/api/push/key", (_req, res) => {
+    res.set("Cache-Control", "no-store").json(push ? { enabled: true, publicKey: push.publicKey } : { enabled: false, publicKey: null });
+  });
+
+  const pushRoute =
+    (fn: (req: Request, res: Response, svc: PushService) => Promise<void>) => async (req: Request, res: Response) => {
+      res.set("Cache-Control", "no-store");
+      if (!push) return void res.status(404).json({ error: "Push notifications are not enabled" });
+      try {
+        await fn(req, res, push);
+      } catch (err) {
+        console.error("push request failed", err);
+        res.status(503).json({ error: "Push notifications are unavailable right now" });
+      }
+    };
+
+  app.post(
+    "/api/push/subscribe",
+    pushRoute(async (req, res, svc) => {
+      try {
+        await svc.subscribe((req.body as { subscription?: unknown } | null)?.subscription, req.get("user-agent") ?? null);
+      } catch (err) {
+        if (err instanceof Error && /^Subscription /.test(err.message)) return void res.status(400).json({ error: err.message });
+        throw err;
+      }
+      res.json({ ok: true });
+    }),
+  );
+
+  app.post(
+    "/api/push/unsubscribe",
+    pushRoute(async (req, res, svc) => {
+      const endpoint = (req.body as { endpoint?: unknown } | null)?.endpoint;
+      if (typeof endpoint !== "string" || !endpoint) return void res.status(400).json({ error: "Body must be { endpoint }" });
+      await svc.unsubscribe(endpoint);
+      res.json({ ok: true });
+    }),
+  );
+
+  app.post(
+    "/api/push/status",
+    pushRoute(async (req, res, svc) => {
+      const endpoint = (req.body as { endpoint?: unknown } | null)?.endpoint;
+      if (typeof endpoint !== "string" || !endpoint) return void res.status(400).json({ error: "Body must be { endpoint }" });
+      res.json({ subscribed: await svc.isSubscribed(endpoint) });
+    }),
+  );
+
+  app.post(
+    "/api/push/test",
+    pushRoute(async (req, res, svc) => {
+      const endpoint = (req.body as { endpoint?: unknown } | null)?.endpoint;
+      if (typeof endpoint !== "string" || !endpoint) return void res.status(400).json({ error: "Body must be { endpoint }" });
+      if (!(await svc.isSubscribed(endpoint))) return void res.status(404).json({ error: "This device isn't subscribed" });
+      const summary = await svc.send(
+        { title: "Market Watch", body: "Test notification: alerts will arrive like this.", tag: "test", url: "/" },
+        endpoint,
+      );
+      res.json(summary);
+    }),
+  );
 
   if (recorder) {
     app.post("/internal/record", async (_req, res) => {

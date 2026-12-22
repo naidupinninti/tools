@@ -1,0 +1,7 @@
+[
+  {"name": "endpoint", "type": "STRING", "mode": "REQUIRED", "description": "Push service URL for one device (unique)"},
+  {"name": "p256dh", "type": "STRING", "mode": "REQUIRED", "description": "Device public key for payload encryption"},
+  {"name": "auth", "type": "STRING", "mode": "REQUIRED", "description": "Device auth secret for payload encryption"},
+  {"name": "user_agent", "type": "STRING", "mode": "NULLABLE"},
+  {"name": "created_at", "type": "TIMESTAMP", "mode": "REQUIRED"}
+]

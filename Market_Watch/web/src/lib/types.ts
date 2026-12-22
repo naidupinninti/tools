@@ -61,4 +61,6 @@ export interface AlertEvent {
   level: number;
   price: number;
   at: string; // ISO
+  /** Cloud mode: who detected the crossing (this or another browser, or the server's minute check). */
+  origin?: "browser" | "server";
 }

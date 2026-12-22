@@ -16,8 +16,13 @@ has allowed can get in; anyone else sees a Google sign-in or "access denied" pag
 `npm run dev` in the `Market_Watch` folder and open http://localhost:5173. See
 the [developer guide](developer-guide.md#run-it-locally) for setup.
 
-The local and cloud versions keep **separate** watchlists and alerts: each one is
-stored in the browser you use.
+The local and cloud versions keep **separate** watchlists and alerts. Locally
+they're stored in your browser; in the cloud version your alerts are also stored
+on the server (see [§9](#9-your-data)).
+
+**On iPhone (cloud version).** Market Watch works as a Home Screen app with
+alerts that reach your phone while the app is closed. See
+[§10](#10-on-iphone-home-screen-app-and-phone-alerts).
 
 ## 2. The screen at a glance
 
@@ -119,10 +124,18 @@ You get, at the same moment:
 4. **A line in Alert history** with the time, symbol, level, level value and the
    price at trigger. The last 50 are kept; **Clear** empties the list.
 
-> **Important:** alerts work **only while the Market Watch page is open**, and are
-> only checked while the tab is visible. Nothing runs on your phone or by email.
-> If the price crosses your level and comes back while the tab is hidden or
-> closed, you won't be alerted. See [Limitations](limitations.md#for-users).
+> **Important, local version:** alerts work **only while the Market Watch page is
+> open**, and are only checked while the tab is visible.
+>
+> **Cloud version:** the server also checks your alerts **once a minute during
+> regular market hours (9:30–4:00 ET, weekdays)**, with or without the page
+> open, and sends a notification to every device where you turned alerts on
+> (§10). Outside those hours, only an open page checks them. A price that
+> crosses your level and comes back within a minute can be missed. See
+> [Limitations](limitations.md#for-users).
+
+Each crossing alerts **once**, even if both the page and the server see it: the
+first to report it wins, and the other is told it already fired.
 
 **Turned notifications off by mistake?** Click the padlock or site-settings icon
 next to the address bar, set **Notifications** to **Allow**, and reload the page.
@@ -158,6 +171,8 @@ hide it.
 | **No data: symbol not found by the provider** | The ticker no longer exists (renamed or delisted). | Remove it and add its new symbol. |
 | **Waiting for data…** | The first prices haven't arrived yet. | Wait a few seconds. |
 | No desktop notification | Notifications blocked, the tab was hidden, or the page was closed. | See [§6](#6-what-happens-when-an-alert-fires). |
+| No alert on the iPhone | Alerts not turned on for this phone, notifications blocked in iOS Settings, outside 9:30–4:00 ET, or Market Watch was removed from the Home Screen (that turns alerts off). | See [§10](#10-on-iphone-home-screen-app-and-phone-alerts); use **Send test notification**. |
+| **⚠ Couldn't reach cloud alerts** / **Couldn't save the alert to the cloud** | The page couldn't talk to the server's alert store, so phone alerts may not match the page. | Wait for the next refresh; save the alert again if the warning stays. |
 | ☁ **Cloud watchlist sync failed** | The cloud version couldn't save your watchlist, so the minute recorder may use an older list. | Change the watchlist again (e.g. reorder) to retry, or tell the owner. |
 
 ## 9. Your data
@@ -165,7 +180,52 @@ hide it.
 - Your **watchlist, alerts, alert history and sound setting** are stored in this
   browser only. They don't follow you to another browser or device, and they're
   lost if you clear the site's data.
-- In the cloud version, the **watchlist** (symbols and names only, not your
-  alerts) is also saved to the cloud, so the per-minute recorder knows which
-  tickers to record. Opening the cloud app in a new, empty browser loads that
-  saved watchlist.
+- In the cloud version, the **watchlist** (symbols and names) is also saved to
+  the cloud, so the per-minute recorder knows which tickers to record. Opening
+  the cloud app in a new, empty browser loads that saved watchlist.
+- In the cloud version, your **alerts and alert history** are stored on the
+  server too, so every browser and your iPhone show the same levels and states.
+  The first time you open the updated cloud app, alerts saved in that browser
+  are uploaded (only if the server has none yet).
+- For each device with alerts turned on, the server keeps the **push address**
+  that the browser or Apple gives it. Turning alerts off deletes it.
+
+## 10. On iPhone: Home Screen app and phone alerts
+
+Needs **iOS 16.4 or later** and the **cloud version**.
+
+**Install it**
+
+1. Open the Market Watch link in **Safari** and sign in with Google.
+2. Tap **Share**, then **Add to Home Screen**, then **Add**.
+3. Open Market Watch from the new icon. It opens full-screen, without Safari's
+   address bar. You may need to **sign in with Google once more**: the Home
+   Screen app keeps its own sign-in, separate from Safari.
+
+On a phone, each ticker shows as a card: price and change at the top, then
+market state, last trade, day range, volume, alerts, and the buttons.
+
+**Turn on phone alerts**
+
+1. In the Home Screen app, tap **Turn on alerts on this device**.
+2. Choose **Allow** when iOS asks about notifications.
+3. Tap **Send test notification**. A "Market Watch" notification should arrive
+   within a few seconds. Lock the phone and try again to check it arrives there too.
+
+From then on, every stop or target hit is sent to the phone, even when the app is
+closed or the phone is locked. Tapping the notification opens Market Watch.
+
+**Good to know**
+
+- In Safari (not the Home Screen app), the page shows how to add it to the Home
+  Screen instead of the button. iPhone only allows phone alerts from Home
+  Screen apps.
+- The server checks **once a minute, 9:30–4:00 ET on weekdays**, so a phone alert
+  can arrive up to about a minute after the crossing, plus Apple's delivery time.
+- **Removing** the app from the Home Screen, or tapping **Turn off**, stops alerts
+  to that phone.
+- **Blocked by mistake?** iPhone **Settings → Notifications → Market Watch →
+  Allow Notifications**.
+- You can turn alerts on in a desktop browser the same way, for notifications
+  while its tab is closed (the browser itself must be running).
+

@@ -144,7 +144,49 @@ is a **warning** only; it fires on the immediate re-evaluation.
    (Web Audio, 880 Hz).
 
 **Notification permission** is requested on the first **Save alerts** click (a
-user gesture, which browsers require), never on page load.
+user gesture, which browsers require), never on page load. When the server
+offers push, that request is skipped: the **Turn on alerts on this device**
+button asks instead.
+
+### Cloud alerts: server-side checks and push
+
+*Files: [server/src/alerts/](../server/src/alerts/), [server/src/push/pushService.ts](../server/src/push/pushService.ts), [web/src/lib/cloudAlerts.ts](../web/src/lib/cloudAlerts.ts), [web/src/lib/push.ts](../web/src/lib/push.ts), [web/public/sw.js](../web/public/sw.js)*
+
+Active when the server has BigQuery stores (`WATCHLIST_STORE=bigquery`). Push is
+added when the VAPID keys and `VAPID_SUBJECT` are set.
+
+- **The server owns the alert state.** `AlertService` keeps every ticker's levels
+  and states in memory and writes each change through to BigQuery (`alerts`,
+  `alert_events`). Cloud Run runs **one instance** (`--max-instances 1`), so that
+  memory is the only live copy. Writes go one at a time in order (BigQuery can
+  abort concurrent updates to one table), and a failed write is logged, not
+  fatal.
+- **Fire once across browser and server.** The check-and-set (`armed` →
+  `triggered`) in `tryFire` runs synchronously, before any `await`, so whichever
+  of the browser's `POST /api/alerts/fire` and the scheduler's minute check
+  arrives first fires; the other gets `fired: false`. The browser's request also
+  carries the level value, so a stale page can't fire a level that was changed.
+- **Minute check.** The recorder calls `onOpenQuotes` with the quotes whose
+  market is `open`, before writing the ticks. So server checks follow the
+  recorder: weekdays, during the regular session. A failing check never stops
+  the recording.
+- **The browser mirrors the server.** On load, it uploads its own alerts once if
+  the server has none (`POST /api/alerts/import`), then applies the server's
+  states on each refresh. It skips applying them while one of its own writes is
+  in flight, so a just-saved level isn't overwritten. All its alert writes go
+  through one queue, so "set level" always reaches the server before "level
+  hit". New server events become toasts; events present at load don't.
+- **Push.** When an alert fires, the server sends a Web Push message to every
+  subscribed device (`web-push` library: VAPID signing and encryption; TTL 1 h,
+  urgency high). A 404/410 reply means the device unsubscribed or the app was
+  removed, so the subscription is deleted. The service worker `sw.js` **always**
+  shows a notification for a push (Safari revokes permission otherwise) and
+  focuses or opens the app on tap.
+- **No double notifications on one device.** When this device is subscribed,
+  the page doesn't show its own OS notification; the push is the notification.
+- **iPhone specifics.** Push needs the Home Screen app (iOS 16.4+), and
+  `pushManager.subscribe` must run straight from a tap, so the button calls it
+  first. In Safari the page shows Add to Home Screen instructions instead.
 
 ## 4. Polling and the stale indicator
 

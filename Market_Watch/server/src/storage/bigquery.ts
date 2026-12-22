@@ -24,7 +24,7 @@ export interface BigQueryTarget {
   location: string;
 }
 
-const table = (t: BigQueryTarget, name: string) => `\`${t.projectId}.${t.dataset}.${name}\``;
+export const table = (t: BigQueryTarget, name: string) => `\`${t.projectId}.${t.dataset}.${name}\``;
 
 export class BigQueryWatchlistStore implements WatchlistStore {
   constructor(private readonly bq: BigQueryLike, private readonly target: BigQueryTarget) {}
@@ -99,7 +99,7 @@ export class BigQueryTickStore implements TickStore {
 }
 
 /** BigQuery returns TIMESTAMP as `{ value: string }`; accept that, strings and Dates. */
-function bqTime(v: unknown): Date | null {
+export function bqTime(v: unknown): Date | null {
   if (v === null || v === undefined) return null;
   if (v instanceof Date) return v;
   const raw = typeof v === "object" && "value" in (v as object) ? (v as { value: unknown }).value : v;

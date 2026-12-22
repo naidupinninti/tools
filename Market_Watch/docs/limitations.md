@@ -28,13 +28,15 @@ comes with.
 
 | Limitation | What it means for you |
 |---|---|
-| **Alerts only run while the page is open** | Alerts are checked in your browser. With the page closed, nothing is watched; there are no email, SMS or phone alerts. |
+| **Closed page: once a minute, regular hours only** | Cloud version: with the page closed, the server checks alerts once a minute, 9:30–4:00 ET on weekdays, and sends them to devices with alerts on. Outside those hours, and in the local version, alerts are only checked while the page is open. There are no email or SMS alerts. |
+| **Phone alerts need the Home Screen app** | iPhone (iOS 16.4+) delivers alerts only to Market Watch added to the Home Screen with alerts turned on. Delivery depends on Apple's push service and is usually seconds, but not guaranteed; Focus modes and notification settings can hold them back. |
+| **Minute checks can miss quick moves** | A price that crosses your level and comes back between two server checks (and while no page is open) isn't seen. |
 | **Hidden tab = paused** | While the tab is hidden or minimized, prices stop refreshing and alerts aren't checked. On return, the app refreshes at once and fires for any level crossed *at that moment*, but a price that crossed and came back while you were away is missed. |
 | **Polling, not streaming** | Prices refresh every 15 seconds. A price that crosses your level and comes back within that window isn't seen. |
 | **Near real-time at best** | Some exchanges' prices are delayed (often 15 min, shown as "delayed 15m"); the server's cache adds up to 10 seconds. |
 | **Extended hours count** | The **Last** price and alerts include pre-market and after-hours trades, so an alert can fire outside regular hours, and the price can be outside the day's high/low. |
 | **Backup prices are approximate** | During a Yahoo outage, prices come from Alpaca's single exchange (IEX): usually within cents, but thinly traded tickers can show an older trade. Indices, currencies, futures, crypto and non-US tickers aren't covered by the backup and keep their last Yahoo price. |
-| **One browser** | Your watchlist, alerts and history live in this browser only. They don't sync to other browsers or devices, and clearing site data deletes them. The cloud copy holds the watchlist only, not alerts. |
+| **Syncing between devices** | Local version: everything lives in this browser only. Cloud version: watchlist, alerts and alert history are shared by all your browsers and devices; the sound setting stays per browser. A change saved on one device shows on others at their next refresh (up to 15 s). |
 | **Delisted = unknown** | The data provider can't tell a delisted ticker from a typo; both show as "not found (invalid or delisted)". |
 | **Sign-in** | The cloud app is limited to Google accounts the owner allows. |
 
