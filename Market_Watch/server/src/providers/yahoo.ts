@@ -16,11 +16,26 @@
  *    `symbol` is treated as optional.
  * We call with `validateResult: false` so that Yahoo adding/renaming a field
  * does not break every request; the mapping below copes with gaps instead.
+ *
+ * History (`chart(symbol, { period1, period2, interval, includePrePost })`,
+ * checked live on 2026-12-21):
+ *  - returns `{ meta, quotes: [{ date, open, high, low, close, volume }] }`;
+ *  - `close` is null for the current daily/weekly bar (seen even after the
+ *    close), so the LAST bar takes `meta.regularMarketPrice` instead; other
+ *    bars without a close are dropped;
+ *  - intraday bars include a final 16:00 ET print with volume 0;
+ *  - `meta.previousClose` is the official close before the latest session
+ *    (the last 1-minute bar of that session can differ: it misses the
+ *    closing auction);
+ *  - unknown symbols throw an error whose message mentions "No data found".
  */
 import YahooFinance from "yahoo-finance2";
 import {
   ProviderError,
   type MarketDataProvider,
+  type HistoryBar,
+  type HistoryRequest,
+  type HistoryResult,
   type MarketState,
   type Quote,
   type SymbolValidation,
@@ -31,6 +46,11 @@ export interface YahooQuoteClient {
   quote(
     symbols: string[],
     queryOptions?: Record<string, unknown>,
+    moduleOptions?: { validateResult?: boolean },
+  ): Promise<unknown>;
+  chart?(
+    symbol: string,
+    queryOptions: Record<string, unknown>,
     moduleOptions?: { validateResult?: boolean },
   ): Promise<unknown>;
 }
@@ -117,12 +137,40 @@ export function mapYahooQuote(q: Raw): Quote | null {
   };
 }
 
+/** Maps a yahoo-finance2 `chart()` result to provider-neutral bars. */
+export function mapYahooChart(raw: unknown): HistoryResult {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Raw;
+  const meta = (r.meta && typeof r.meta === "object" ? r.meta : {}) as Raw;
+  const quotes = Array.isArray(r.quotes) ? r.quotes : [];
+  const bars: HistoryBar[] = [];
+  const livePrice = num(meta.regularMarketPrice);
+  for (const [i, q] of quotes.entries()) {
+    if (!q || typeof q !== "object") continue;
+    const b = q as Raw;
+    const t = toDate(b.date);
+    const close = num(b.close) ?? (i === quotes.length - 1 ? livePrice : null);
+    if (!t || close === null) continue;
+    bars.push({
+      t,
+      open: num(b.open) ?? close,
+      high: num(b.high) ?? close,
+      low: num(b.low) ?? close,
+      close,
+      volume: num(b.volume),
+    });
+  }
+  return { bars, previousClose: num(meta.previousClose) ?? null, currency: str(meta.currency) };
+}
+
 /** Converts whatever yahoo-finance2 / fetch threw into a ProviderError. */
 export function toProviderError(err: unknown): ProviderError {
   if (err instanceof ProviderError) return err;
   const e = err as { name?: string; code?: unknown; message?: string; cause?: unknown };
   const status = typeof e?.code === "number" ? e.code : undefined;
   const message = e?.message ?? String(err);
+  if (/no data found|not found|delisted/i.test(message) && (status === undefined || status === 404)) {
+    return new ProviderError(`Yahoo: ${message}`, false, 404);
+  }
   if (status !== undefined) {
     return new ProviderError(`Yahoo HTTP ${status}: ${message}`, status === 429 || status >= 500, status);
   }
@@ -157,6 +205,21 @@ export class YahooProvider implements MarketDataProvider {
     return list
       .map((q) => (q && typeof q === "object" ? mapYahooQuote(q as Raw) : null))
       .filter((q): q is Quote => q !== null);
+  }
+
+  async getHistory(symbol: string, req: HistoryRequest): Promise<HistoryResult> {
+    if (!this.client.chart) throw new ProviderError("History is not available from this client", false);
+    let raw: unknown;
+    try {
+      raw = await this.client.chart(
+        symbol,
+        { period1: req.from, ...(req.to ? { period2: req.to } : {}), interval: req.interval, includePrePost: false },
+        { validateResult: false },
+      );
+    } catch (err) {
+      throw toProviderError(err);
+    }
+    return mapYahooChart(raw);
   }
 
   async validateSymbol(symbol: string): Promise<SymbolValidation> {

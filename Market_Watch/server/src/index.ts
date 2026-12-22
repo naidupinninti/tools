@@ -7,6 +7,7 @@ import { QuoteService } from "./quoteService.js";
 import type { MarketDataProvider } from "./providers/types.js";
 import { YahooProvider } from "./providers/yahoo.js";
 import { createGuardedRecorder } from "./recorder.js";
+import { HistoryService } from "./history/historyService.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const rootEnv = path.resolve(here, "../../.env");
@@ -33,6 +34,9 @@ const recorder =
     ? createGuardedRecorder({ watchlist: stores.watchlist, ticks: stores.ticks, provider })
     : undefined;
 const service = new QuoteService(provider, config);
+// Recorded history comes from BigQuery when enabled; otherwise (and for ranges
+// BigQuery doesn't fully cover) it's fetched online from the provider.
+const history = new HistoryService({ provider, store: stores?.history });
 const app = createApp({
   service,
   providerName: provider.name,
@@ -40,6 +44,7 @@ const app = createApp({
   staticDir: path.resolve(here, "../../web/dist"),
   watchlistStore,
   recorder,
+  history,
 });
 
 app.listen(config.port, () => {

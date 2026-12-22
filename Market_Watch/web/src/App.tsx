@@ -24,6 +24,7 @@ import { useNow, usePolling } from "./hooks/usePolling";
 import { AddSymbols } from "./components/AddSymbols";
 import { AlertHistory } from "./components/AlertHistory";
 import { QuoteRow } from "./components/QuoteRow";
+import { HistoryPanel } from "./components/HistoryPanel";
 import { Toasts } from "./components/Toasts";
 
 const REFRESH_MS = Math.max(1000, Number(import.meta.env.VITE_REFRESH_INTERVAL_MS) || 15_000);
@@ -55,6 +56,8 @@ export function App() {
   const soundRef = useRef(sound);
   const [perm, setPerm] = useState<NotifyPermission>(notificationPermission);
   const now = useNow(1000);
+  const [chartSymbol, setChartSymbol] = useState<string | null>(null);
+  const chartItem = chartSymbol ? watchlist.find((w) => w.symbol === chartSymbol) : undefined;
 
   const fire = useCallback((events: AlertEvent[]) => {
     setToasts((t) => [...events, ...t].slice(0, MAX_TOASTS));
@@ -289,6 +292,8 @@ export function App() {
                       onRemove={() => remove(item.symbol)}
                       onSaveLevels={(side, s, t) => saveLevels(item.symbol, side, s, t)}
                       onSetState={(k, st) => setState(item.symbol, k, st)}
+                      chartOpen={chartSymbol === item.symbol}
+                      onToggleChart={() => setChartSymbol((c) => (c === item.symbol ? null : item.symbol))}
                     />
                   ))}
                 </tbody>
@@ -296,6 +301,15 @@ export function App() {
             </div>
           )}
         </section>
+
+        {chartItem && (
+          <HistoryPanel
+            key={chartItem.symbol}
+            symbol={chartItem.symbol}
+            name={quotes.get(chartItem.symbol)?.name ?? chartItem.name ?? null}
+            onClose={() => setChartSymbol(null)}
+          />
+        )}
 
         <AlertHistory
           events={history}

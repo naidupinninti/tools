@@ -6,6 +6,8 @@ import { ProviderError } from "./providers/types.js";
 import type { QuoteService } from "./quoteService.js";
 import type { WatchlistEntry, WatchlistStore } from "./storage/types.js";
 import type { GuardedResult } from "./recorder.js";
+import type { HistoryService } from "./history/historyService.js";
+import { isRange } from "./history/market.js";
 
 export interface AppOptions {
   service: QuoteService;
@@ -20,6 +22,8 @@ export interface AppOptions {
    * Cloud Scheduler; protected by Cloud Run IAM (only invokers can reach it).
    */
   recorder?: () => Promise<GuardedResult>;
+  /** Price history for the chart panel (recorded in BigQuery, else online). */
+  history?: HistoryService;
 }
 
 /** Validates a PUT /api/watchlist body. Returns an error message or the entries. */
@@ -52,7 +56,7 @@ function readSymbols(req: Request, res: Response, max: number): string[] | null 
   return symbols;
 }
 
-export function createApp({ service, providerName, maxSymbols, staticDir, watchlistStore, recorder }: AppOptions) {
+export function createApp({ service, providerName, maxSymbols, staticDir, watchlistStore, recorder, history }: AppOptions) {
   const app = express();
   app.disable("x-powered-by");
   app.use(express.json({ limit: "32kb" }));
@@ -81,6 +85,25 @@ export function createApp({ service, providerName, maxSymbols, staticDir, watchl
     } catch (err) {
       const message = err instanceof ProviderError ? err.message : "Validation failed";
       res.status(503).json({ error: `Could not validate symbols right now: ${message}` });
+    }
+  });
+
+  app.get("/api/history", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (!history) return void res.status(404).json({ error: "Price history is not enabled" });
+    const symbol = normalizeSymbol(typeof req.query.symbol === "string" ? req.query.symbol : "");
+    const range = typeof req.query.range === "string" ? req.query.range.toUpperCase() : "1D";
+    if (!isWellFormedSymbol(symbol)) return void res.status(400).json({ error: "Query parameter 'symbol' must be a ticker, e.g. ?symbol=AAPL" });
+    if (!isRange(range)) return void res.status(400).json({ error: "Query parameter 'range' must be one of 1D, 5D, 1M, 6M, YTD, 1Y, 5Y, MAX" });
+    try {
+      res.json(await history.get(symbol, range));
+    } catch (err) {
+      if (err instanceof ProviderError && err.status === 404) {
+        return void res.status(404).json({ error: `No price history found for ${symbol}` });
+      }
+      const message = err instanceof ProviderError ? err.message : "History lookup failed";
+      if (!(err instanceof ProviderError)) console.error("history failed", err);
+      res.status(503).json({ error: `Couldn't load price history right now: ${message}` });
     }
   });
 

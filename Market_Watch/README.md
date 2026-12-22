@@ -54,14 +54,15 @@ Market_Watch/
 ├── server/
 │   ├── src/
 │   │   ├── index.ts              # entry: loads .env, picks provider, starts Express
-│   │   ├── app.ts                # routes: /health, /api/quotes, /api/validate (+ static files in prod)
+│   │   ├── app.ts                # routes: /health, /api/quotes, /api/validate, /api/history, /api/watchlist (+ static files)
 │   │   ├── config.ts             # env var parsing
 │   │   ├── quoteService.ts       # batching, cache, backoff, validation
 │   │   ├── symbols.ts            # symbol parsing & format rules
 │   │   ├── recorder.ts           # 1-tick-per-minute recorder (+ guard)
 │   │   ├── recorder-main.ts      # run one recording pass manually
 │   │   ├── gcp.ts                # BigQuery wiring from env vars
-│   │   ├── storage/              # WatchlistStore / TickStore + BigQuery implementation
+│   │   ├── history/              # market.ts (NY time, range windows), historyService.ts (BigQuery or online)
+│   │   ├── storage/              # WatchlistStore / TickStore / HistoryStore + BigQuery implementation
 │   │   └── providers/
 │   │       ├── types.ts          # MarketDataProvider interface, Quote, ProviderError
 │   │       └── yahoo.ts          # Yahoo adapter (all Yahoo assumptions live here)
@@ -71,10 +72,10 @@ Market_Watch/
     ├── vite.config.ts            # dev proxy /api → backend
     ├── src/
     │   ├── App.tsx               # state, polling, alert evaluation, notifications
-    │   ├── components/           # AddSymbols, QuoteRow, LevelsEditor, Toasts, AlertHistory
+    │   ├── components/           # AddSymbols, QuoteRow, LevelsEditor, Toasts, AlertHistory, HistoryPanel
     │   ├── hooks/usePolling.ts   # interval + Page Visibility + online handling
-    │   └── lib/                  # triggers, levels, staleness, storage, notify, api, format
-    └── test/                     # trigger logic, level validation, staleness, history
+    │   └── lib/                  # triggers, levels, staleness, storage, notify, api, format, history (chart math)
+    └── test/                     # trigger logic, level validation, staleness, chart math
 ```
 
 ## Setup
@@ -124,19 +125,61 @@ No secrets are needed for Yahoo. Keys for any future provider go in `.env`
 4. The first time you save an alert, the browser asks for notification permission. When a level fires you get a toast and a system notification. If notifications are blocked, you get the toast plus an optional beep.
 5. A fired level shows **✔ Triggered** and won't fire again until you click **Re-arm**. **Disarm** pauses a level.
 6. **Alert history** keeps the last 50 events.
+7. Click a ticker's symbol (📈) to open its **price chart**. See [Price history chart](#price-history-chart).
 
 Price direction is shown by ▲/▼ arrows and +/− signs as well as color, and
 screen readers announce it too.
 
+## Price history chart
+
+Click a symbol in the watchlist to open its chart. Pick a range with the tabs:
+**1D · 5D · 1M · 6M · YTD · 1Y · 5Y · Max**. The tabs work with the arrow keys.
+
+- **Header:** the latest price and the change over the range, with ▲/▼ and +/−
+  as well as color. 1D measures from the previous close; the other ranges
+  measure from the first point.
+- **Chart:** hover over the line, or focus it and use ←/→ (Shift for bigger
+  steps), Home or End, to read the price at any point.
+  - 1D uses a 9:30–16:00 time axis with a dotted previous-close line, and
+    breaks the line where minutes are missing.
+  - Longer ranges space points evenly, so nights, weekends and holidays
+    don't leave gaps.
+- **Below the chart:** open, high and low for the range (plus the previous
+  close on 1D), and where the data came from.
+- 1D and 5D refresh every minute while the page is visible.
+
+**Where the data comes from** (`GET /api/history?symbol=AAPL&range=5D`):
+
+| Range | Point spacing | From BigQuery when… |
+|---|---|---|
+| 1D | 1 minute | the latest session was recorded from its open (within 5 min) up to its close, or up to the last 10 minutes while the market is open |
+| 5D | 5 minutes | the same holds for the last 5 weekday sessions |
+| 1M | 30 minutes | recording covers the whole month |
+| 6M, YTD, 1Y | 1 day (last price each day) | recording covers the whole range |
+| 5Y | 1 week | recording covers the whole range |
+| Max | 1 month | never: always online |
+
+If BigQuery doesn't fully cover the range, isn't enabled (local runs), or
+can't be read, the server fetches the range from Yahoo Finance instead. The
+chart is labeled **Recorded** or **Online** and says why. Online data is shown
+but **not stored**: BigQuery keeps only what the recorder captured. Responses
+are cached on the server, from 1 minute (1D, 5D) to 1 hour (5Y, Max).
+
+Limits: exchange holidays aren't modelled, so on a holiday the chart uses the
+online source, which shows the last session that traded. Yahoo keeps 1-minute
+bars for only a few weeks, so minutes that were never recorded can't be
+recovered later.
+
 ## Tests
 
-`npm test` runs 92 tests covering:
+`npm test` runs 121 tests covering:
 
 - **Trigger logic** (`web/test/triggers.test.ts`): long/short, stop/target, both sides of each boundary including exact equality, firing only once across repeated polls, disarm/re-arm.
 - **Level validation** (`web/test/levels.test.ts`): ordering errors vs. breach warnings.
 - **Symbol validation** (`server/test/symbols.test.ts`, `server/test/quoteService.test.ts`, `server/test/api.test.ts`): format rules, unknown symbols, provider down → "couldn't validate" instead of "invalid", and the AAPL + MSFT + invalid scenario over HTTP.
 - **Yahoo adapter with mocked responses** (`server/test/yahooAdapter.test.ts`): field mapping, extended-hours prices, missing fields, delisted/no-price symbols, market-state mapping, 429/5xx/network error classification.
 - **Caching and backoff** (`server/test/quoteService.test.ts`): one batched call, TTL, concurrent request collapsing, exponential backoff with a cap, stale data served during outages, recovery.
+- **Price history** (`server/test/history.test.ts`, `server/test/historyApi.test.ts`, `web/test/history.test.ts`): New York time across daylight saving, session windows per range, when recorded data counts as complete, BigQuery vs online choice and fallbacks, holidays, previous close, Yahoo chart mapping, API errors, and the chart's axes, gaps and scales.
 - **Cloud recorder** (`server/test/recorder.test.ts`, `server/test/bigquery.test.ts`, `server/test/watchlistApi.test.ts`): minute bucketing, regular-session filtering, retries, one write per minute even with overlapping or retried calls, MERGE keyed on symbol + minute, typed BigQuery parameters, watchlist sync API.
 
 ## Cloud deployment (GCP) and 1-minute price history
