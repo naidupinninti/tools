@@ -7,6 +7,13 @@ you get an in-app alert plus a browser notification.
 > **Not investment advice.** Market Watch only displays data and raises
 > alerts. It does not place trades or connect to any brokerage.
 
+**Documentation:** [docs/](docs/README.md) has the
+[user guide](docs/user-guide.md), [architecture](docs/architecture.md),
+[how it works](docs/how-it-works.md), the [developer guide](docs/developer-guide.md)
+(including a debugging runbook) and the
+[limitations, assumptions and disclaimers](docs/limitations.md). This README is
+the quick start.
+
 ## Architecture
 
 - **Frontend** (React + TypeScript + Vite): manages the watchlist, polls the backend, evaluates alerts, and shows toasts and browser notifications. All state is kept in `localStorage`.
@@ -239,7 +246,7 @@ Deployed to project **`market-watch-fr299`** in **`us-central1`**.
 
 ```mermaid
 flowchart LR
-  B[Browser] -->|gcloud run services proxy| S[Cloud Run service<br/>market-watch<br/>web app + API, 1 instance]
+  B[Browser] -->|Google sign-in via IAP| S[Cloud Run service<br/>market-watch<br/>web app + API, 1 instance]
   B -. watchlist changes .-> S
   S -->|PUT /api/watchlist| WL[(BigQuery<br/>market_watch.watchlist)]
   SCH[Cloud Scheduler<br/>every minute, Mon–Fri 09:00–15:59 ET] -->|POST /internal/record<br/>OIDC| S
