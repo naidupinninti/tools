@@ -8,7 +8,7 @@ source ./config.sh
 echo "==> Enabling APIs"
 gcloud services enable run.googleapis.com cloudscheduler.googleapis.com bigquery.googleapis.com \
   artifactregistry.googleapis.com cloudbuild.googleapis.com iam.googleapis.com iap.googleapis.com \
-  cloudresourcemanager.googleapis.com \
+  cloudresourcemanager.googleapis.com secretmanager.googleapis.com \
   --project "$PROJECT_ID"
 
 echo "==> BigQuery dataset ${DATASET} (${REGION})"
@@ -23,6 +23,11 @@ bq --project_id="$PROJECT_ID" show "$PROJECT_ID:$DATASET.price_ticks" >/dev/null
     --clustering_fields symbol \
     --description "One snapshot per ticker per minute during the regular session" \
     "$PROJECT_ID:$DATASET.price_ticks" schema/price_ticks.json
+
+echo "==> price_ticks: source column (added 2026-12-22; nullable, so existing rows stay as they are)"
+bq --project_id="$PROJECT_ID" --location="$REGION" query --use_legacy_sql=false --quiet \
+  "ALTER TABLE \`${PROJECT_ID}.${DATASET}.price_ticks\` ADD COLUMN IF NOT EXISTS source STRING
+   OPTIONS (description = 'Data provider: yahoo, or alpaca when Yahoo was down (null before 2026-12-22)')" >/dev/null
 
 echo "==> View price_ticks_clean (one row per symbol+minute, guards against any duplicate)"
 bq --project_id="$PROJECT_ID" --location="$REGION" query --use_legacy_sql=false --quiet \

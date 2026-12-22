@@ -65,7 +65,9 @@ Market_Watch/
 │   │   ├── storage/              # WatchlistStore / TickStore / HistoryStore + BigQuery implementation
 │   │   └── providers/
 │   │       ├── types.ts          # MarketDataProvider interface, Quote, ProviderError
-│   │       └── yahoo.ts          # Yahoo adapter (all Yahoo assumptions live here)
+│   │       ├── yahoo.ts          # Yahoo adapter (all Yahoo assumptions live here)
+│   │       ├── alpaca.ts         # Alpaca adapter, the backup source (all Alpaca assumptions live here)
+│   │       └── failover.ts       # Yahoo first, Alpaca when Yahoo fails
 │   └── test/                     # adapter, service, symbols, HTTP API tests
 └── web/
     ├── index.html
@@ -108,11 +110,58 @@ npm install
 | `BACKOFF_BASE_MS` | `2000` | server | First retry delay after a 429/5xx/network error; doubles each failure |
 | `BACKOFF_MAX_MS` | `60000` | server | Maximum retry delay |
 | `MAX_SYMBOLS` | `50` | server | Maximum symbols per request |
-| `MARKET_DATA_PROVIDER` | `yahoo` | server | Which adapter to use |
+| `MARKET_DATA_PROVIDER` | `yahoo` | server | Primary adapter: `yahoo` or `alpaca` |
+| `ALPACA_API_KEY_ID`, `ALPACA_API_SECRET_KEY` | — | server | Alpaca keys. When both are set, Alpaca is the automatic backup. **Secret: `.env` or Secret Manager only.** |
+| `BACKUP_PROVIDER` | `alpaca` if keys are set | server | `off` disables the backup |
+| `ALPACA_DATA_URL`, `ALPACA_TRADING_URL` | `https://data.alpaca.markets`, `https://paper-api.alpaca.markets` | server | Alpaca hosts. Live-trading keys need `ALPACA_TRADING_URL=https://api.alpaca.markets`. |
 | `VITE_REFRESH_INTERVAL_MS` | `15000` | web (build time) | Polling interval while the tab is visible |
 
-No secrets are needed for Yahoo. Keys for any future provider go in `.env`
-(which is git-ignored), never in code.
+No secrets are needed for Yahoo. The Alpaca keys go in `.env` (which is
+git-ignored), never in code.
+
+## Backup data source (Alpaca)
+
+Yahoo stays the main source. When it fails (rate limit, server error, network
+error), the same request is answered by **Alpaca** straight away, so live
+prices, alerts, the minute recorder and the history chart keep working. After 3
+failures in a row the app stays on Alpaca for 5 minutes, then tries Yahoo again.
+An unknown ticker is not treated as an outage. While Alpaca is in use, the page
+shows "Yahoo Finance isn't responding — showing backup prices from Alpaca", and
+the history panel names Alpaca as the source.
+
+**Setup:** create a free Alpaca **Paper Only** account (email only, no funding),
+create API keys for it, and put them in `.env` as `ALPACA_API_KEY_ID` and
+`ALPACA_API_SECRET_KEY`. For the cloud, store them in Secret Manager once (paste
+each value when prompted; it isn't shown or saved in your shell history), then
+redeploy. Works in zsh and bash:
+
+```bash
+printf 'Alpaca Key ID: '; read -rs v; echo
+printf '%s' "$v" | gcloud secrets create alpaca-api-key-id --project market-watch-fr299 --replication-policy automatic --data-file=-
+printf 'Alpaca Secret Key: '; read -rs v; echo
+printf '%s' "$v" | gcloud secrets create alpaca-api-secret-key --project market-watch-fr299 --replication-policy automatic --data-file=-
+unset v
+```
+
+To change a key later, use `gcloud secrets versions add <name> --data-file=-` the
+same way, then redeploy.
+
+`deploy.sh` notices the two secrets, lets the Cloud Run service account read
+them, and passes them to the app as environment variables.
+
+**What Alpaca's free plan gives (and doesn't):**
+
+| | From Alpaca |
+|---|---|
+| Live price | Real-time, but from the **IEX exchange only**: usually within cents of the consolidated price; thinly traded tickers can show a last trade that's minutes old; few after-hours trades |
+| Change vs previous close | Official full-market close (matches Yahoo) |
+| Day high/low, volume | Full-market, up to 15 minutes old (the free plan's limit), plus IEX for the last 15 minutes. Volume includes extended hours, so it's a few % above Yahoo's |
+| Market state | NYSE clock: pre / open / post / closed |
+| History chart | Full-market bars back to **2016** (Yahoo's "Max" goes further); last 15 minutes of intraday charts from IEX |
+| Coverage | **US stocks and ETFs only.** Indices (`^GSPC`), FX, futures, crypto and non-US listings keep their last Yahoo price and are shown as unavailable, never as "not found" |
+| Rate limit | 200 calls/minute (Market Watch uses ~5–10 while on backup) |
+
+Minutes recorded while Yahoo was down have `source = 'alpaca'` in BigQuery.
 
 ## Using it
 
@@ -172,12 +221,14 @@ recovered later.
 
 ## Tests
 
-`npm test` runs 121 tests covering:
+`npm test` runs 155 tests covering:
 
 - **Trigger logic** (`web/test/triggers.test.ts`): long/short, stop/target, both sides of each boundary including exact equality, firing only once across repeated polls, disarm/re-arm.
 - **Level validation** (`web/test/levels.test.ts`): ordering errors vs. breach warnings.
 - **Symbol validation** (`server/test/symbols.test.ts`, `server/test/quoteService.test.ts`, `server/test/api.test.ts`): format rules, unknown symbols, provider down → "couldn't validate" instead of "invalid", and the AAPL + MSFT + invalid scenario over HTTP.
 - **Yahoo adapter with mocked responses** (`server/test/yahooAdapter.test.ts`): field mapping, extended-hours prices, missing fields, delisted/no-price symbols, market-state mapping, 429/5xx/network error classification.
+- **Alpaca adapter with mocked responses** (`server/test/alpaca.test.ts`): share-class symbols, market phases, official previous close vs IEX, full-market volume, unknown/delisted/non-US symbols, a malformed symbol not failing the batch, caching, 401/403/429/5xx/network errors, intraday history (regular hours only, IEX tail, previous close) and paging.
+- **Failover** (`server/test/failover.test.ts`): Yahoo first; Alpaca on outages only; both failing; staying on Alpaca after 3 failures and returning to Yahoo; symbols the backup can't quote keep their last price instead of becoming "not found".
 - **Caching and backoff** (`server/test/quoteService.test.ts`): one batched call, TTL, concurrent request collapsing, exponential backoff with a cap, stale data served during outages, recovery.
 - **Price history** (`server/test/history.test.ts`, `server/test/historyApi.test.ts`, `web/test/history.test.ts`): New York time across daylight saving, session windows per range, when recorded data counts as complete, BigQuery vs online choice and fallbacks, holidays, previous close, Yahoo chart mapping, API errors, and the chart's axes, gaps and scales.
 - **Cloud recorder** (`server/test/recorder.test.ts`, `server/test/bigquery.test.ts`, `server/test/watchlistApi.test.ts`): minute bucketing, regular-session filtering, retries, one write per minute even with overlapping or retried calls, MERGE keyed on symbol + minute, typed BigQuery parameters, watchlist sync API.
@@ -193,6 +244,7 @@ flowchart LR
   S -->|PUT /api/watchlist| WL[(BigQuery<br/>market_watch.watchlist)]
   SCH[Cloud Scheduler<br/>every minute, Mon–Fri 09:00–15:59 ET] -->|POST /internal/record<br/>OIDC| S
   S -->|1 batched quote call| Y[(Yahoo Finance)]
+  S -.->|only when Yahoo fails| A[(Alpaca)]
   S -->|MERGE 1 row per ticker per minute| T[(BigQuery<br/>market_watch.price_ticks)]
 ```
 
@@ -214,6 +266,7 @@ Yahoo's market state for every quote.
 | `market_state` | STRING | Always `open` for recorded rows |
 | `price_time` | TIMESTAMP | Yahoo's timestamp of the trade behind `price` |
 | `currency` | STRING | |
+| `source` | STRING | `yahoo`, or `alpaca` for minutes recorded while Yahoo was down. Empty for rows before 2026-12-22 (all Yahoo) |
 | `recorded_at` | TIMESTAMP | When the row was written |
 
 - The table is partitioned by day on `minute_ts` and clustered by `symbol`, so queries over a date range for a few tickers read very little data.
@@ -278,11 +331,11 @@ back to private (proxy) mode.
 
 | Script | What it does |
 |---|---|
-| `PROJECT_ID=… infra/setup.sh` | One-time and safe to re-run: enables APIs; creates the BigQuery dataset, tables and view, the Artifact Registry repo, and two service accounts. Grants least-privilege access: the runner can edit only the `market_watch` dataset. |
-| `PROJECT_ID=… ALLOWED_USER=you@gmail.com infra/deploy.sh` | Builds with Cloud Build and deploys the Cloud Run service (private, max 1 instance) and the every-minute Cloud Scheduler job. `SKIP_BUILD=1 TAG=…` reuses an existing image. `ACCESS_MODE=iap IAP_CLIENT_ID=…` puts it behind IAP (see above). |
+| `PROJECT_ID=… infra/setup.sh` | One-time and safe to re-run: enables APIs; creates the BigQuery dataset, tables and view (and adds newer columns such as `source`), the Artifact Registry repo, and two service accounts. Grants least-privilege access: the runner can edit only the `market_watch` dataset. |
+| `PROJECT_ID=… ALLOWED_USER=you@gmail.com infra/deploy.sh` | Builds with Cloud Build and deploys the Cloud Run service (private, max 1 instance) and the every-minute Cloud Scheduler job. `SKIP_BUILD=1 TAG=…` reuses an existing image. Passes the Alpaca keys from Secret Manager when the two secrets exist. `ACCESS_MODE=iap IAP_CLIENT_ID=…` puts it behind IAP (see above). |
 | `PROJECT_ID=… infra/teardown.sh` | Removes the scheduler and service. Data is **kept** unless `DELETE_DATA=yes`. |
 
-Credentials come from the service accounts attached to Cloud Run. No key files exist anywhere.
+Google credentials come from the service accounts attached to Cloud Run. No key files exist anywhere. The only third-party keys (Alpaca) live in Secret Manager.
 
 ### Cost (estimate, ~20 tickers)
 
@@ -296,7 +349,7 @@ Credentials come from the service accounts attached to Cloud Run. No key files e
 
 ### Cloud limitations
 
-- **Gaps are possible.** Each snapshot is taken live, so a minute that fails can't be filled in afterwards. Causes include Yahoo rate-limiting Google Cloud IP addresses (more common than from home connections), a Yahoo outage, or a redeploy (expect a missed minute or two). Failures appear in Cloud Logging as `record failed`.
+- **Gaps are possible.** Each snapshot is taken live, so a minute that fails can't be filled in afterwards. With the Alpaca backup, a Yahoo outage or rate limit no longer causes gaps for US stocks, but a redeploy (expect a missed minute or two) or both sources failing still can. Failures appear in Cloud Logging as `record failed`.
 - **Timing:** Cloud Scheduler fires a few seconds after each minute starts, and a call takes about 2.5 s. `recorded_at` shows the exact time.
 - **Regular session only**, scheduled on US Eastern hours. Tickers on non-US exchanges are recorded only while their own regular session overlaps 09:30–16:00 ET.
 
@@ -304,7 +357,8 @@ Credentials come from the service accounts attached to Cloud Run. No key files e
 
 - **Unofficial data source.** Yahoo Finance has no official public API. `yahoo-finance2` uses undocumented endpoints that can change or break without notice.
 - **Delays.** Quotes are *near* real-time at best. Many exchanges are delayed (often 15 minutes; shown per row as "delayed 15m"), and our cache adds up to `CACHE_TTL_MS`. Don't rely on this for time-critical decisions.
-- **Rate limits.** Yahoo throttles heavy use (HTTP 429). The server batches symbols, caches results and backs off, but many tabs or users behind one IP can still be throttled. When that happens the UI shows a banner and the stale indicator.
+- **Rate limits.** Yahoo throttles heavy use (HTTP 429). The server batches symbols, caches results and backs off, but many tabs or users behind one IP can still be throttled. With Alpaca keys set, the app switches to Alpaca; without them, the UI shows a banner and the stale indicator.
+- **Backup prices are IEX-only.** On the free plan, Alpaca's live prices come from one exchange (see "Backup data source").
 - **Terms of service.** Automated access to Yahoo Finance may conflict with Yahoo's terms. This project is for personal, non-commercial use. For anything else, use a licensed provider through a new `MarketDataProvider` adapter.
 - **Alerts only run while the tab is open.** Evaluation happens in the browser. If the page is closed, nothing is monitored. While the tab is hidden, polling pauses, so alerts can't fire until you return. On return the app refreshes immediately and fires for any level breached at that moment, but it can't detect a price that crossed and came back while it was paused.
 - **Polling, not streaming.** A price that moves through a level and back within one refresh interval is missed.

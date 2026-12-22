@@ -33,10 +33,26 @@ else
   IAP_FLAG=--no-iap
 fi
 
+# Optional Alpaca backup source: used when both secrets exist in Secret Manager
+# (create them once, see README "Backup data source (Alpaca)").
+SECRET_FLAGS=()
+if gcloud secrets describe alpaca-api-key-id --project "$PROJECT_ID" >/dev/null 2>&1 &&
+   gcloud secrets describe alpaca-api-secret-key --project "$PROJECT_ID" >/dev/null 2>&1; then
+  echo "==> Alpaca backup: let the runner read its secrets"
+  for s in alpaca-api-key-id alpaca-api-secret-key; do
+    gcloud secrets add-iam-policy-binding "$s" --project "$PROJECT_ID" \
+      --member "serviceAccount:${RUNNER_SA}" --role roles/secretmanager.secretAccessor --condition=None --quiet >/dev/null
+  done
+  SECRET_FLAGS=(--set-secrets "ALPACA_API_KEY_ID=alpaca-api-key-id:latest,ALPACA_API_SECRET_KEY=alpaca-api-secret-key:latest")
+else
+  echo "==> Alpaca backup: secrets not found, deploying without a backup source"
+fi
+
 echo "==> Deploying service ${SERVICE} (access: ${ACCESS_MODE})"
 gcloud run deploy "$SERVICE" --project "$PROJECT_ID" --region "$REGION" \
   --image "${IMAGE}:${TAG}" --service-account "$RUNNER_SA" \
   --set-env-vars "${COMMON_ENV},WATCHLIST_STORE=bigquery,RECORDER_ENABLED=1" \
+  ${SECRET_FLAGS[@]+"${SECRET_FLAGS[@]}"} \
   --no-allow-unauthenticated "$IAP_FLAG" \
   --cpu 1 --memory 512Mi --min-instances 0 --max-instances 1 --timeout 60 --quiet
 # max-instances=1: the in-process guard then guarantees one write per minute.

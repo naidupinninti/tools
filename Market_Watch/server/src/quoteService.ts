@@ -62,10 +62,18 @@ export class QuoteService {
 
   private async refresh(symbols: string[]): Promise<void> {
     try {
-      const quotes = await this.provider.getQuote(symbols);
+      const { quotes, unavailable } = this.provider.getQuoteBatch
+        ? await this.provider.getQuoteBatch(symbols)
+        : { quotes: await this.provider.getQuote(symbols), unavailable: [] as string[] };
       const fetchedAt = this.now();
       const bySymbol = new Map(quotes.map((q) => [q.symbol, q]));
-      for (const s of symbols) this.cache.set(s, { quote: bySymbol.get(s) ?? null, fetchedAt });
+      const skip = new Set(unavailable);
+      for (const s of symbols) {
+        // A symbol the serving (backup) source can't quote is not "not found":
+        // keep its last known quote, or leave it uncached ("unavailable").
+        if (skip.has(s) && !bySymbol.has(s)) continue;
+        this.cache.set(s, { quote: bySymbol.get(s) ?? null, fetchedAt });
+      }
       this.failures = 0;
       this.backoffUntil = 0;
       this.lastError = null;
