@@ -6,7 +6,7 @@
  * All writes use DML (not streaming inserts) so rows are immediately
  * updatable and the MERGE keeps the table duplicate-free.
  */
-import type { TickRow, TickStore, WatchlistEntry, WatchlistStore } from "./types.js";
+import type { HistoryBucket, HistoryStore, RecordedBar, TickRow, TickStore, WatchlistEntry, WatchlistStore } from "./types.js";
 
 /** The slice of @google-cloud/bigquery we use (lets tests inject a fake). */
 export interface BigQueryLike {
@@ -94,5 +94,83 @@ export class BigQueryTickStore implements TickStore {
       types: { minute: "TIMESTAMP", rows: [TICK_TYPES] },
       location: this.target.location,
     });
+  }
+}
+
+/** BigQuery returns TIMESTAMP as `{ value: string }`; accept that, strings and Dates. */
+function bqTime(v: unknown): Date | null {
+  if (v === null || v === undefined) return null;
+  if (v instanceof Date) return v;
+  const raw = typeof v === "object" && "value" in (v as object) ? (v as { value: unknown }).value : v;
+  const d = new Date(String(raw));
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/** Group-key expression per bucket. Built only from fixed strings, never user input. */
+export function bucketKeySql(bucket: HistoryBucket): string {
+  const nyDay = `DATE(minute_ts, "America/New_York")`;
+  switch (bucket.kind) {
+    case "minutes":
+      return "TIMESTAMP_SECONDS(DIV(UNIX_SECONDS(minute_ts), @bucket_seconds) * @bucket_seconds)";
+    case "day":
+      return nyDay;
+    case "week":
+      return `DATE_TRUNC(${nyDay}, WEEK(MONDAY))`;
+    case "month":
+      return `DATE_TRUNC(${nyDay}, MONTH)`;
+  }
+}
+
+export function buildHistorySql(target: BigQueryTarget, bucket: HistoryBucket): string {
+  // The minute_ts range filter prunes partitions; the view removes any duplicate minute.
+  return `SELECT
+  MIN(minute_ts) AS t,
+  ARRAY_AGG(price ORDER BY minute_ts LIMIT 1)[OFFSET(0)] AS open,
+  MAX(price) AS high,
+  MIN(price) AS low,
+  ARRAY_AGG(price ORDER BY minute_ts DESC LIMIT 1)[OFFSET(0)] AS close,
+  ARRAY_AGG(price - change IGNORE NULLS ORDER BY minute_ts LIMIT 1)[SAFE_OFFSET(0)] AS prev_close
+FROM ${table(target, "price_ticks_clean")}
+WHERE symbol = @symbol AND minute_ts BETWEEN @start AND @end
+GROUP BY ${bucketKeySql(bucket)}
+ORDER BY t`;
+}
+
+export class BigQueryHistoryStore implements HistoryStore {
+  constructor(private readonly bq: BigQueryLike, private readonly target: BigQueryTarget) {}
+
+  async coverage(symbol: string): Promise<{ first: Date | null; last: Date | null }> {
+    // Reads only the symbol and minute_ts columns; the table is clustered by symbol.
+    const [rows] = await this.bq.query({
+      query: `SELECT MIN(minute_ts) AS first, MAX(minute_ts) AS last FROM ${table(this.target, "price_ticks")} WHERE symbol = @symbol`,
+      params: { symbol },
+      location: this.target.location,
+    });
+    const r = (rows[0] ?? {}) as { first?: unknown; last?: unknown };
+    return { first: bqTime(r.first), last: bqTime(r.last) };
+  }
+
+  async bars(symbol: string, start: Date, end: Date, bucket: HistoryBucket): Promise<RecordedBar[]> {
+    const params: Record<string, unknown> = { symbol, start, end };
+    const types: Record<string, unknown> = { symbol: "STRING", start: "TIMESTAMP", end: "TIMESTAMP" };
+    if (bucket.kind === "minutes") {
+      params.bucket_seconds = bucket.minutes * 60;
+      types.bucket_seconds = "INT64";
+    }
+    const [rows] = await this.bq.query({ query: buildHistorySql(this.target, bucket), params, types, location: this.target.location });
+    const out: RecordedBar[] = [];
+    for (const raw of rows as Record<string, unknown>[]) {
+      const t = bqTime(raw.t);
+      if (!t || typeof raw.close !== "number") continue;
+      out.push({
+        t,
+        open: Number(raw.open),
+        high: Number(raw.high),
+        low: Number(raw.low),
+        close: raw.close,
+        prevClose: typeof raw.prev_close === "number" ? raw.prev_close : null,
+      });
+    }
+    return out;
   }
 }

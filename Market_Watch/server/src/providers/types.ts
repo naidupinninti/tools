@@ -34,6 +34,30 @@ export interface SymbolValidation {
   reason?: InvalidReason;
 }
 
+/** One OHLC bar of price history; `t` is the bar's start. */
+export interface HistoryBar {
+  t: Date;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number | null;
+}
+
+export interface HistoryRequest {
+  from: Date;
+  to?: Date;
+  /** 1m | 5m | 30m | 1d | 1wk | 1mo */
+  interval: string;
+}
+
+export interface HistoryResult {
+  bars: HistoryBar[];
+  /** Close of the session before the latest one, when the provider reports it. */
+  previousClose: number | null;
+  currency: string | null;
+}
+
 export interface MarketDataProvider {
   readonly name: string;
   /**
@@ -43,6 +67,12 @@ export interface MarketDataProvider {
    */
   getQuote(symbols: string[]): Promise<Quote[]>;
   validateSymbol(symbol: string): Promise<SymbolValidation>;
+  /**
+   * Regular-session price history (no pre/post market). Optional: providers
+   * without it simply have no online history fallback. Throws ProviderError
+   * with status 404 for unknown symbols.
+   */
+  getHistory?(symbol: string, req: HistoryRequest): Promise<HistoryResult>;
 }
 
 /** Normalized upstream failure so the caching layer can decide on backoff. */

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the image with Cloud Build and deploy:
-#   - Cloud Run service (web app + API), private behind IAP
+#   - Cloud Run service (web app + API), private (Cloud Run IAM or IAP)
 #   - Cloud Scheduler calling POST /internal/record on it every minute
 # Usage: PROJECT_ID=my-project ALLOWED_USER=you@example.com infra/deploy.sh
 set -euo pipefail
@@ -22,9 +22,16 @@ COMMON_ENV="GCP_PROJECT=${PROJECT_ID},BQ_DATASET=${DATASET},BQ_LOCATION=${REGION
 #   `gcloud run services proxy` (works in any project).
 # ACCESS_MODE=iap: browser sign-in at the service URL via Identity-Aware Proxy.
 #   Projects outside a Google Workspace organization need a custom OAuth client
-#   configured once in the Console first (see README "Cloud deployment").
+#   configured once in the Console first (see README "Cloud deployment"), and
+#   IAP_CLIENT_ID set to that client's ID: the scheduler's OIDC token must be
+#   issued for it, because IAP also checks the scheduler's calls.
 ACCESS_MODE="${ACCESS_MODE:-private}"
-if [[ "$ACCESS_MODE" == "iap" ]]; then IAP_FLAG=--iap; else IAP_FLAG=--no-iap; fi
+if [[ "$ACCESS_MODE" == "iap" ]]; then
+  : "${IAP_CLIENT_ID:?Set IAP_CLIENT_ID to the OAuth client ID attached to IAP}"
+  IAP_FLAG=--iap
+else
+  IAP_FLAG=--no-iap
+fi
 
 echo "==> Deploying service ${SERVICE} (access: ${ACCESS_MODE})"
 gcloud run deploy "$SERVICE" --project "$PROJECT_ID" --region "$REGION" \
@@ -42,6 +49,10 @@ if [[ "$ACCESS_MODE" == "iap" ]]; then
   gcloud run services add-iam-policy-binding "$SERVICE" --project "$PROJECT_ID" --region "$REGION" \
     --member "serviceAccount:service-${PROJECT_NUMBER}@gcp-sa-iap.iam.gserviceaccount.com" \
     --role roles/run.invoker --quiet >/dev/null
+  echo "==> IAP: allow the scheduler through IAP"
+  gcloud iap web add-iam-policy-binding --project "$PROJECT_ID" --region "$REGION" \
+    --resource-type cloud-run --service "$SERVICE" \
+    --member "serviceAccount:${SCHEDULER_SA}" --role roles/iap.httpsResourceAccessor --condition=None --quiet >/dev/null
 else
   echo "==> Allow ${ALLOWED_USER} to invoke the service"
   gcloud run services add-iam-policy-binding "$SERVICE" --project "$PROJECT_ID" --region "$REGION" \
@@ -57,12 +68,14 @@ gcloud run jobs delete "$JOB" --region "$REGION" --project "$PROJECT_ID" --quiet
 
 echo "==> Scheduler ${SCHEDULE_NAME}: '${SCHEDULE}' ${SCHEDULE_TZ} -> POST /internal/record"
 SERVICE_URL="$(gcloud run services describe "$SERVICE" --project "$PROJECT_ID" --region "$REGION" --format 'value(status.url)')"
+# Behind IAP the token is checked by IAP, which expects the OAuth client ID as audience.
+if [[ "$ACCESS_MODE" == "iap" ]]; then AUDIENCE="$IAP_CLIENT_ID"; else AUDIENCE="$SERVICE_URL"; fi
 # Recreate so auth settings always match (the scheduler holds no state).
 gcloud scheduler jobs delete "$SCHEDULE_NAME" --location "$REGION" --project "$PROJECT_ID" --quiet >/dev/null 2>&1 || true
 gcloud scheduler jobs create http "$SCHEDULE_NAME" --project "$PROJECT_ID" --location "$REGION" \
   --schedule "$SCHEDULE" --time-zone "$SCHEDULE_TZ" \
   --uri "${SERVICE_URL}/internal/record" --http-method POST \
-  --oidc-service-account-email "$SCHEDULER_SA" --oidc-token-audience "$SERVICE_URL" \
+  --oidc-service-account-email "$SCHEDULER_SA" --oidc-token-audience "$AUDIENCE" \
   --attempt-deadline 50s --max-retry-attempts 0 --quiet >/dev/null
 
 if [[ "$ACCESS_MODE" == "iap" ]]; then

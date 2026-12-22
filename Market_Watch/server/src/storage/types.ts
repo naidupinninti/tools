@@ -32,3 +32,23 @@ export interface TickStore {
   /** Writes rows for one minute; re-running for the same minute overwrites, never duplicates. */
   upsert(minute: Date, rows: TickRow[]): Promise<void>;
 }
+
+/** One chart point aggregated from recorded ticks. `t` is the first recorded minute in the bucket. */
+export interface RecordedBar {
+  t: Date;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  /** Previous session close implied by the first tick (price − change), if recorded. */
+  prevClose: number | null;
+}
+
+export type HistoryBucket = { kind: "minutes"; minutes: number } | { kind: "day" } | { kind: "week" } | { kind: "month" };
+
+export interface HistoryStore {
+  /** First and last recorded minute for a symbol (nulls if never recorded). */
+  coverage(symbol: string): Promise<{ first: Date | null; last: Date | null }>;
+  /** Recorded prices in [start, end], one bar per bucket, oldest first. */
+  bars(symbol: string, start: Date, end: Date, bucket: HistoryBucket): Promise<RecordedBar[]>;
+}

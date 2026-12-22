@@ -13,6 +13,9 @@ interface Props {
   onRemove: () => void;
   onSaveLevels: (side: Side, stop: number | null, target: number | null) => void;
   onSetState: (kind: LevelKind, state: "armed" | "disarmed") => void;
+  /** True while this ticker's chart is open. */
+  chartOpen: boolean;
+  onToggleChart: () => void;
 }
 
 function useFlash(price: number | undefined) {
@@ -46,7 +49,7 @@ function LevelBadge({ kind, item, onSetState }: { kind: LevelKind; item: WatchIt
   );
 }
 
-export function QuoteRow({ item, quote, status, index, count, onMove, onRemove, onSaveLevels, onSetState }: Props) {
+export function QuoteRow({ item, quote, status, index, count, onMove, onRemove, onSaveLevels, onSetState, chartOpen, onToggleChart }: Props) {
   const [editing, setEditing] = useState(false);
   const flash = useFlash(quote?.price);
   const dir = quote?.change == null ? 0 : Math.sign(quote.change);
@@ -58,7 +61,16 @@ export function QuoteRow({ item, quote, status, index, count, onMove, onRemove, 
     <Fragment>
       <tr className={flash ? `flash-${flash}` : undefined}>
         <th scope="row">
-          <div className="sym">{item.symbol}</div>
+          <button
+            type="button"
+            className="sym sym-button"
+            onClick={onToggleChart}
+            aria-pressed={chartOpen}
+            aria-label={`${chartOpen ? "Hide" : "Show"} price chart for ${item.symbol}`}
+            title="Show price history"
+          >
+            {item.symbol} <span aria-hidden="true" className="chart-icon">📈</span>
+          </button>
           <div className="name">{quote?.name ?? item.name ?? ""}</div>
         </th>
         {status === "ok" && quote ? (
