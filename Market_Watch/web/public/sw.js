@@ -31,7 +31,11 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
       for (const c of clients) {
-        if (c.url.startsWith(self.location.origin) && "focus" in c) return c.focus();
+        if (c.url.startsWith(self.location.origin) && "focus" in c) {
+          // Alerts open "/", which the app already shows; an access request opens /admin.
+          const samePage = new URL(c.url).pathname === new URL(url).pathname;
+          return c.focus().then((w) => (samePage || !("navigate" in c) ? w : c.navigate(url)));
+        }
       }
       return self.clients.openWindow(url);
     }),

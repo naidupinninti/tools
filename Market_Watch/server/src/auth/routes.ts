@@ -12,7 +12,7 @@
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import type { GoogleVerifier, SchedulerVerifier } from "./google.js";
 import { clearSessionCookieHeader, getCookie, readSession, SESSION_COOKIE, sessionCookieHeader, signSession } from "./session.js";
-import { AccessError, normalizeEmail, type AccessStatus, type Decision, type UserRegistry } from "./users.js";
+import { AccessError, normalizeEmail, type AccessStatus, type Decision, type UserRecord, type UserRegistry } from "./users.js";
 import type { Mailer } from "../mail/mailer.js";
 
 export interface AuthOptions {
@@ -26,6 +26,8 @@ export interface AuthOptions {
   mailer: Mailer;
   /** Base for links in emails; defaults to the address the request came in on. */
   publicBaseUrl?: string;
+  /** Called after a new access request is stored (push to the admins' devices). Errors are logged, never returned. */
+  onAccessRequest?: (record: UserRecord) => Promise<void>;
 }
 
 export interface CurrentUser {
@@ -59,12 +61,18 @@ export function installAuth(app: Express, opts: AuthOptions) {
 
   const sessionOf = (req: Request) => readSession(getCookie(req.headers.cookie, SESSION_COOKIE), opts.sessionSecret);
 
-  const describe = async (req: Request) => {
-    const s = sessionOf(req);
+  /** What /api/me reports. Admins also get how many requests are waiting (the badge). */
+  const describe = async (email: string | null, name = "") => {
     const base = { authMode: "google" as const, googleClientId: opts.googleClientId };
-    if (!s) return { ...base, status: "signed_out" as const, user: null };
-    const status: AccessStatus = await registry.status(s.email);
-    return { ...base, status, user: { email: s.email, name: s.name, isAdmin: registry.isAdmin(s.email) } };
+    if (!email) return { ...base, status: "signed_out" as const, user: null };
+    const status: AccessStatus = await registry.status(email);
+    const isAdmin = registry.isAdmin(email);
+    return {
+      ...base,
+      status,
+      user: { email: normalizeEmail(email), name, isAdmin },
+      ...(isAdmin ? { pendingRequests: await registry.pendingCount() } : {}),
+    };
   };
 
   const fail = (res: Response, err: unknown, what: string) => {
@@ -93,7 +101,8 @@ export function installAuth(app: Express, opts: AuthOptions) {
   app.get("/api/me", async (req, res) => {
     res.set("Cache-Control", "no-store");
     try {
-      res.json(await describe(req));
+      const s = sessionOf(req);
+      res.json(await describe(s?.email ?? null, s?.name));
     } catch (err) {
       fail(res, err, "me");
     }
@@ -114,8 +123,7 @@ export function installAuth(app: Express, opts: AuthOptions) {
     const name = who.name.slice(0, LIMITS.name);
     res.setHeader("Set-Cookie", sessionCookieHeader(signSession({ email: normalizeEmail(who.email), name }, opts.sessionSecret), req.secure));
     try {
-      const status = await registry.status(who.email);
-      res.json({ authMode: "google", googleClientId: opts.googleClientId, status, user: { email: normalizeEmail(who.email), name, isAdmin: registry.isAdmin(who.email) } });
+      res.json(await describe(who.email, name));
     } catch (err) {
       fail(res, err, "sign-in");
     }
@@ -160,6 +168,11 @@ export function installAuth(app: Express, opts: AuthOptions) {
     try {
       const record = await registry.request(s.email, name, reason);
       const emailed = await mailer.accessRequest(record, baseUrl(req, opts.publicBaseUrl));
+      if (opts.onAccessRequest) {
+        await opts.onAccessRequest(record).catch((err) =>
+          console.error(JSON.stringify({ severity: "ERROR", message: "access request push failed", error: err instanceof Error ? err.message : String(err) })),
+        );
+      }
       console.log(JSON.stringify({ severity: "INFO", message: "access requested", emailed }));
       res.json({ status: record.status });
     } catch (err) {

@@ -320,7 +320,10 @@ The service URL is public, but only approved people can use the app:
 
 1. Someone opens the link and signs in with Google.
 2. A new account sees a **Request access** form (name and a reason). Every
-   address in `ADMIN_EMAILS` gets an email with a link to **`/admin`**.
+   address in `ADMIN_EMAILS` gets an email with a link to **`/admin`**, plus a
+   notification on each of their devices with alerts turned on. In the app, a
+   red count next to **Access requests** (and in the tab title) shows how many
+   are waiting.
 3. On `/admin` an admin approves or rejects the request; the person is emailed
    the decision. Access can be removed later (no email) and restored.
 4. Each approved person has their **own** watchlist, alert levels, alert history

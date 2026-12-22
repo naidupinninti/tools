@@ -24,6 +24,10 @@ yours. The owner can remove access at any time.
 
 **Owner only:** **Access requests** (top right, or `/admin`) lists who asked for
 access, with **Approve** / **Reject**, and **Remove access** for approved people.
+A red number next to the link, and in the tab title ("(2) Market Watch"), shows
+how many are waiting; it updates every minute while the app is open. If alerts
+are turned on for a device, a new request also arrives there as a notification;
+tapping it opens the list.
 
 **On your own computer.** If someone set it up for you, start it with
 `npm run dev` in the `Market_Watch` folder and open http://localhost:5173. See

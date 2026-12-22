@@ -139,6 +139,8 @@ export interface Me {
   googleClientId?: string;
   status: AccessStatus;
   user: { email: string; name: string; isAdmin: boolean } | null;
+  /** Admins only: access requests waiting for a decision. */
+  pendingRequests?: number;
 }
 
 export const getMe = () => getJson<Me>("/api/me", 10_000);

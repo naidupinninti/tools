@@ -46,6 +46,7 @@ describe("sign-in and approval API", () => {
   const registry = new UserRegistry(new MemoryUserStore(), [OWNER]);
   const watchlist = new MemoryWatchlist();
   const recorder = vi.fn(async () => ({ status: "busy" as const }));
+  const onAccessRequest = vi.fn(async (_r: { email: string }) => {});
   const auth: AuthOptions = {
     googleClientId: "client-123.apps.googleusercontent.com",
     sessionSecret: "k".repeat(40),
@@ -58,6 +59,7 @@ describe("sign-in and approval API", () => {
     },
     verifyScheduler: async (h) => h === "Bearer scheduler-token",
     publicBaseUrl: "https://mw.example",
+    onAccessRequest,
   };
   let server: Server;
   let base: string;
@@ -110,14 +112,19 @@ describe("sign-in and approval API", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ to: [OWNER] });
     expect(sent[0]!.text).toContain("https://mw.example/admin");
+    expect(onAccessRequest).toHaveBeenCalledTimes(1);
+    expect(onAccessRequest.mock.calls[0]![0]).toMatchObject({ email: "ann@example.com", status: "pending" });
     expect((await ann.req("POST", "/api/access-request", { name: "Ann", reason: "again" })).status).toBe(409);
+    expect(onAccessRequest).toHaveBeenCalledTimes(1);
     expect((await ann.req("GET", "/api/me")).body.status).toBe("pending");
 
     // Ann can't approve herself.
     expect((await ann.req("GET", "/api/admin/users")).status).toBe(403);
 
+    // The waiting count goes to admins only.
+    expect((await ann.req("GET", "/api/me")).body.pendingRequests).toBeUndefined();
     const owner = new Browser(base);
-    expect((await owner.signIn(OWNER)).body).toMatchObject({ status: "approved", user: { isAdmin: true } });
+    expect((await owner.signIn(OWNER)).body).toMatchObject({ status: "approved", user: { isAdmin: true }, pendingRequests: 1 });
     const users = await owner.req("GET", "/api/admin/users");
     expect(users.body.users).toEqual([expect.objectContaining({ email: "ann@example.com", status: "pending", reason: "Tracking my portfolio" })]);
     expect(users.body.emailConfigured).toBe(true);
@@ -127,6 +134,7 @@ describe("sign-in and approval API", () => {
     const ok = await owner.req("POST", "/api/admin/users/decision", { email: "ann@example.com", decision: "approved" });
     expect(ok.body).toMatchObject({ emailed: true, user: { status: "approved", decidedBy: OWNER } });
     expect(sent[0]).toMatchObject({ to: ["ann@example.com"], subject: "Your Market Watch access is approved" });
+    expect((await owner.req("GET", "/api/me")).body.pendingRequests).toBe(0);
 
     expect((await ann.req("GET", "/api/watchlist")).status).toBe(200);
   });
