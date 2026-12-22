@@ -164,7 +164,7 @@ export class HistoryService {
 
     return build(symbol, spec, bars, {
       source: "online",
-      sourceName: `${provider.name === "yahoo" ? "Yahoo Finance" : provider.name} (online, not stored)`,
+      sourceName: `${displayName(res.source ?? provider.name)} (online, not stored)`,
       sourceNote: note,
       session,
       previousClose,
@@ -173,6 +173,9 @@ export class HistoryService {
     });
   }
 }
+
+const DISPLAY: Record<string, string> = { yahoo: "Yahoo Finance", alpaca: "Alpaca (backup)" };
+const displayName = (name: string) => DISPLAY[name] ?? name;
 
 function build(
   symbol: string,

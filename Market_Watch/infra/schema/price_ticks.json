@@ -10,5 +10,6 @@
   {"name": "market_state", "type": "STRING",    "mode": "REQUIRED", "description": "open | pre | post | closed | unknown"},
   {"name": "price_time",   "type": "TIMESTAMP", "mode": "NULLABLE", "description": "Provider timestamp of the trade behind price"},
   {"name": "currency",     "type": "STRING",    "mode": "NULLABLE"},
+  {"name": "source",       "type": "STRING",    "mode": "NULLABLE", "description": "Data provider: yahoo, or alpaca when Yahoo was down (null before 2026-12-22)"},
   {"name": "recorded_at",  "type": "TIMESTAMP", "mode": "REQUIRED", "description": "When the recorder wrote the row"}
 ]

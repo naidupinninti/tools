@@ -130,3 +130,5 @@ svg.chart .dot { fill: currentColor; stroke: var(--panel); stroke-width: 2; }
 .source-badge { display: inline-block; padding: 0 .4rem; border-radius: 4px; border: 1px solid var(--line); font-size: .75rem; }
 .source-recorded { border-color: var(--up); color: var(--up); }
 .source-online { border-color: var(--accent); color: var(--accent); }
+
+.backup-note { color: var(--warn); max-width: 28rem; }

@@ -64,6 +64,7 @@ const TICK_TYPES = {
   market_state: "STRING",
   price_time: "TIMESTAMP",
   currency: "STRING",
+  source: "STRING",
   recorded_at: "TIMESTAMP",
 };
 const TICK_COLUMNS = Object.keys(TICK_TYPES);

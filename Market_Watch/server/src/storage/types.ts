@@ -25,6 +25,8 @@ export interface TickRow {
   market_state: string;
   price_time: Date | null; // provider's timestamp of the trade behind `price`
   currency: string | null;
+  /** Provider that supplied the quote (yahoo, or alpaca when Yahoo was down). */
+  source: string | null;
   recorded_at: Date;
 }
 

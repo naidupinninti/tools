@@ -149,6 +149,12 @@ export function App() {
     symbols.length > 0,
   );
 
+  // Quotes served by the backup source while Yahoo is down (Alpaca: IEX exchange only).
+  const onBackup = symbols.some((s) => {
+    const src = quotes.get(s)?.source;
+    return src !== undefined && src !== "yahoo";
+  });
+
   const stale = symbols.length > 0 && isStale(lastFreshAt, now, REFRESH_MS) && (lastFreshAt !== null || error !== null);
 
   // ---- watchlist actions ----
@@ -219,6 +225,12 @@ export function App() {
             <span className="pill live">● Live · updated {formatTime(new Date(lastFreshAt).toISOString())}</span>
           ) : (
             <span className="pill">Loading…</span>
+          )}
+          {onBackup && (
+            <div className="small backup-note">
+              ⚠ Yahoo Finance isn't responding — showing backup prices from Alpaca (IEX exchange only; may differ
+              slightly, volume is up to 15 min old)
+            </div>
           )}
           <div className="muted small">Refreshes every {Math.round(REFRESH_MS / 1000)}s while this tab is visible</div>
           {cloud !== "off" && (
@@ -322,7 +334,8 @@ export function App() {
       </main>
 
       <footer className="muted small">
-        Market data is provided by Yahoo Finance through an unofficial interface. It may be delayed, incomplete or
+        Market data is provided by Yahoo Finance through an unofficial interface, with Alpaca (IEX exchange) as an
+        automatic backup when Yahoo is unavailable and the server has Alpaca keys. It may be delayed, incomplete or
         unavailable, and is for information only. Market Watch does not place trades and nothing here is investment
         advice. Alerts only work while this page is open.
       </footer>

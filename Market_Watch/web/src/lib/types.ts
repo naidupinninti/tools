@@ -14,6 +14,8 @@ export interface Quote {
   priceTime: string | null;
   marketState: MarketState;
   delayMinutes: number | null;
+  /** Provider that supplied this quote ("yahoo", or "alpaca" when Yahoo is down). */
+  source?: string;
 }
 
 export interface QuotesResponse {

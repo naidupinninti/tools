@@ -23,6 +23,8 @@ export interface Quote {
   marketState: MarketState;
   /** Exchange delay in minutes as reported by the provider (0 = real-time). */
   delayMinutes: number | null;
+  /** Which provider supplied this quote (set when a backup source is configured). */
+  source?: string;
 }
 
 export type InvalidReason = "bad_format" | "not_found" | "no_price";
@@ -56,6 +58,19 @@ export interface HistoryResult {
   /** Close of the session before the latest one, when the provider reports it. */
   previousClose: number | null;
   currency: string | null;
+  /** Which provider supplied the bars (set when a backup source is configured). */
+  source?: string;
+}
+
+/** A quote batch that can also say which symbols could not be served right now. */
+export interface QuoteBatch {
+  quotes: Quote[];
+  /**
+   * Symbols the serving provider cannot quote at all (e.g. an index on a
+   * US-stocks-only backup). Not "not found": the caller should keep showing
+   * older data for them rather than calling them invalid.
+   */
+  unavailable: string[];
 }
 
 export interface MarketDataProvider {
@@ -73,6 +88,8 @@ export interface MarketDataProvider {
    * with status 404 for unknown symbols.
    */
   getHistory?(symbol: string, req: HistoryRequest): Promise<HistoryResult>;
+  /** Optional richer form of getQuote; QuoteService prefers it when present. */
+  getQuoteBatch?(symbols: string[]): Promise<QuoteBatch>;
 }
 
 /** Normalized upstream failure so the caching layer can decide on backoff. */

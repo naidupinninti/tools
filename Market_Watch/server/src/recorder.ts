@@ -42,6 +42,7 @@ export function toTickRow(q: Quote, minute: Date, recordedAt: Date): TickRow {
     market_state: q.marketState,
     price_time: q.priceTime ? new Date(q.priceTime) : null,
     currency: q.currency,
+    source: q.source ?? null,
     recorded_at: recordedAt,
   };
 }
