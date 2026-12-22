@@ -5,11 +5,14 @@ export interface WatchlistEntry {
   name: string | null;
 }
 
+/** Each user has their own watchlist; `userId` is the user's lower-case email. */
 export interface WatchlistStore {
-  /** Ordered watchlist. */
-  list(): Promise<WatchlistEntry[]>;
-  /** Replaces the whole watchlist atomically. */
-  replace(entries: WatchlistEntry[]): Promise<void>;
+  /** One user's ordered watchlist. */
+  list(userId: string): Promise<WatchlistEntry[]>;
+  /** Replaces one user's whole watchlist atomically. */
+  replace(userId: string, entries: WatchlistEntry[]): Promise<void>;
+  /** Every user's tickers (the recorder captures their union). */
+  listAll(): Promise<{ userId: string; symbol: string }[]>;
 }
 
 /** One snapshot of a ticker's quote, bucketed to a UTC minute. */

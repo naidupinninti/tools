@@ -1,15 +1,17 @@
 /**
- * One recording pass: read the watchlist, fetch all quotes in ONE provider
+ * One recording pass: collect the tickers to record (every allowed user's
+ * watchlist, combined), fetch all quotes in ONE provider
  * call, and upsert one row per ticker for the current UTC minute.
  * Only quotes whose market is in the regular session are recorded, so
  * holidays, early closes and pre/post-market minutes are skipped even though
  * the scheduler fires on a fixed weekday 9:00–16:00 ET timetable.
  */
 import { ProviderError, type MarketDataProvider, type Quote } from "./providers/types.js";
-import type { TickRow, TickStore, WatchlistStore } from "./storage/types.js";
+import type { TickRow, TickStore } from "./storage/types.js";
 
 export interface RecorderDeps {
-  watchlist: WatchlistStore;
+  /** Tickers to record this minute (de-duplicated, capped). */
+  symbols: () => Promise<string[]>;
   provider: MarketDataProvider;
   ticks: TickStore;
   now?: () => Date;
@@ -52,6 +54,19 @@ export function toTickRow(q: Quote, minute: Date, recordedAt: Date): TickRow {
   };
 }
 
+/**
+ * The recorder's tickers: the union of the watchlists of users who may use the
+ * app right now, sorted, at most `max` (one provider call has to fetch them all).
+ */
+export function recordedSymbols(
+  rows: { userId: string; symbol: string }[],
+  isAllowed: (userId: string) => boolean,
+  max: number,
+): { symbols: string[]; dropped: number } {
+  const all = [...new Set(rows.filter((r) => isAllowed(r.userId)).map((r) => r.symbol))].sort();
+  return { symbols: all.slice(0, max), dropped: Math.max(0, all.length - max) };
+}
+
 export async function recordOnce(deps: RecorderDeps): Promise<RecordResult> {
   const now = deps.now ?? (() => new Date());
   const sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
@@ -61,7 +76,7 @@ export async function recordOnce(deps: RecorderDeps): Promise<RecordResult> {
   // Fix the minute up front so retries inside this run land in the same bucket.
   const minute = deps.minute ?? floorToMinute(now());
 
-  const symbols = (await deps.watchlist.list()).map((e) => e.symbol);
+  const symbols = await deps.symbols();
   if (symbols.length === 0) return { status: "empty_watchlist" };
 
   let quotes: Quote[] = [];

@@ -10,7 +10,7 @@ export default defineConfig(({ mode }) => {
     envDir: "..",
     server: {
       port: 5173,
-      proxy: { "/api": api, "/health": api },
+      proxy: { "/api": api, "/health": api, "/auth": api },
     },
   };
 });

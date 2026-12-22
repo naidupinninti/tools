@@ -283,10 +283,26 @@ evenly and label period boundaries (at most 6 labels).
 
 - **No secrets in code.** Yahoo needs none. Alpaca keys come from `.env` locally
   (git-ignored) and Secret Manager in the cloud.
-- **Access:** the cloud app is behind IAP (Google sign-in, allow-list). The
-  scheduler gets through IAP with its own service account and an OIDC token.
+- **Access:** the cloud URL is public, and the app does its own sign-in:
+  - The browser gets a Google ID token from "Sign in with Google"; the server
+    verifies it (signature, audience = our OAuth client, expiry, verified email)
+    and sets a session cookie: HMAC-signed, `HttpOnly`, `Secure`, `SameSite=Lax`,
+    30 days. The iPhone Home Screen app uses Google's redirect flow instead of
+    the popup (`POST /auth/google/callback`, with Google's CSRF token checked).
+  - Every `/api` call except `/api/me`, sign-in/out and `/api/access-request`
+    needs an **approved** user or an admin. Status is looked up on every request,
+    so approving or removing someone takes effect immediately.
+  - State-changing calls from another site's `Origin` are refused.
+  - New users ask for access; admins are emailed (Gmail SMTP with an App
+    Password) and decide on `/admin`; the person is emailed the decision. At
+    most 50 requests can wait at once. Logs never contain email addresses.
+  - All data is filtered by the signed-in user; a push goes only to the
+    alert owner's devices; removed users' alerts aren't checked.
+  - The scheduler's call to `/internal/record` carries an OIDC token for the
+    service URL; the app accepts only a valid one from the scheduler's service
+    account.
 - **Least privilege:** the runner service account can edit only the
-  `market_watch` dataset and read the two Alpaca secrets.
+  `market_watch` dataset and read only Market Watch's secrets.
 - **Input handling:** symbols are upper-cased and checked against a strict
   pattern before use; BigQuery is always queried with typed parameters, and the
   only SQL built from strings uses fixed fragments.

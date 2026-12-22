@@ -34,19 +34,23 @@ export interface AlertEvent {
   origin: "browser" | "server";
 }
 
-/** Persistence for alerts and their history. Implemented on BigQuery. */
+/** A stored alert or event, with its owner (the user's lower-case email). */
+export type Owned<T> = T & { userId: string };
+
+/** Persistence for every user's alerts and their history. Implemented on BigQuery. */
 export interface AlertStore {
-  loadAlerts(): Promise<AlertItem[]>;
-  saveAlert(item: AlertItem): Promise<void>;
-  deleteAlerts(symbols: string[]): Promise<void>;
-  appendEvent(event: AlertEvent): Promise<void>;
-  recentEvents(limit: number): Promise<AlertEvent[]>;
-  clearEvents(): Promise<void>;
+  loadAlerts(): Promise<Owned<AlertItem>[]>;
+  saveAlert(userId: string, item: AlertItem): Promise<void>;
+  deleteAlerts(userId: string, symbols: string[]): Promise<void>;
+  appendEvent(userId: string, event: AlertEvent): Promise<void>;
+  /** The newest `limit` events of each user. */
+  recentEvents(limit: number): Promise<Owned<AlertEvent>[]>;
+  clearEvents(userId: string): Promise<void>;
 }
 
-/** Something that tells the user about a fired alert (Web Push). */
+/** Something that tells a user about their fired alert (Web Push to their devices). */
 export interface AlertNotifier {
-  notify(event: AlertEvent): Promise<void>;
+  notify(userId: string, event: AlertEvent): Promise<void>;
 }
 
 /** Same rule as the browser: equality counts as hit. */

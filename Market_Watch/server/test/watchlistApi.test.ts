@@ -6,9 +6,10 @@ import { QuoteService } from "../src/quoteService.js";
 import type { WatchlistEntry, WatchlistStore } from "../src/storage/types.js";
 
 class MemoryStore implements WatchlistStore {
-  items: WatchlistEntry[] = [];
-  async list() { return this.items; }
-  async replace(e: WatchlistEntry[]) { this.items = e; }
+  lists = new Map<string, WatchlistEntry[]>();
+  async list(u: string) { return this.lists.get(u) ?? []; }
+  async replace(u: string, e: WatchlistEntry[]) { this.lists.set(u, e); }
+  async listAll() { return [...this.lists].flatMap(([userId, l]) => l.map((e) => ({ userId, symbol: e.symbol }))); }
 }
 
 const service = new QuoteService(
@@ -42,6 +43,8 @@ describe("watchlist sync API", () => {
     expect((await put(on.base, { items: [{ symbol: "msft", name: "Microsoft" }, { symbol: "AAPL" }] })).status).toBe(200);
     const body = await (await fetch(`${on.base}/api/watchlist`)).json();
     expect(body).toEqual({ enabled: true, items: [{ symbol: "MSFT", name: "Microsoft" }, { symbol: "AAPL", name: null }] });
+    // Without sign-in, everything belongs to the one local user.
+    expect([...store.lists.keys()]).toEqual(["local"]);
   });
 
   it("rejects malformed bodies and bad symbols", async () => {

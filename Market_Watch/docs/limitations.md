@@ -49,10 +49,11 @@ comes with.
 | **Recording gaps can't be filled** | Each recorded minute is a live snapshot; a minute missed (redeploy, both sources failing, scheduler hiccup) stays missing. |
 | **Regular session only, US hours** | The recorder runs on New York hours and records only quotes whose market is open. Non-US tickers are recorded only while their session overlaps 9:30–16:00 ET. |
 | **One instance** | The once-per-minute guard is in memory, so Cloud Run must stay at `--max-instances 1`. Two instances briefly overlap during a redeploy; the `price_ticks_clean` view hides any duplicate. |
-| **Single user** | No user accounts in the app itself. The cloud watchlist is one shared list, and whichever browser changes it last wins. |
+| **Accounts are basic** | Google accounts only. One admin list set by `ADMIN_EMAILS` (changing it needs a redeploy). Someone who was rejected can't ask again; an admin can still approve them on `/admin`. At most 50 unanswered requests. |
+| **Recorder cap** | All approved users' tickers are recorded together, up to `MAX_RECORDED_SYMBOLS` (200). Beyond that, tickers later in alphabetical order aren't recorded and their alerts aren't checked by the server (a warning is logged). |
 | **Recorded history starts 2026-12-21** | Until enough is recorded, longer chart ranges come from online sources. Online history is shown but not stored. |
 | **Build-time settings** | The refresh interval is compiled into the web app (`VITE_REFRESH_INTERVAL_MS`). |
-| **IAP setup is manual** | The OAuth client for IAP must be created and attached in the Cloud Console (personal projects outside a Google Workspace organization). |
+| **OAuth setup is manual** | The OAuth client's origins and redirect URI, and publishing the consent screen, are done once in the Cloud Console (README "Accounts"). |
 
 ## Assumptions
 
@@ -65,7 +66,7 @@ The original specification left several choices open. These were made:
 | After an alert fires | **Fire once, then stay "triggered"** until re-armed manually. Stop and target are independent. |
 | Which price triggers alerts | The most recent trade, **including** pre- and post-market. |
 | Where alerts are evaluated | **In the browser** (client-side). |
-| Users | **One user**, no app-level login (the cloud copy is protected by Google sign-in). |
+| Users | Cloud: **Google sign-in with admin approval**, each user's data kept separate. Local: one user, no login. |
 | Storage | Browser `localStorage` for watchlist, alerts, alert history (last 50) and the sound setting; BigQuery for the cloud watchlist and price recordings. |
 | Stack | React 19 + TypeScript + Vite; Node 22+ + Express 5 + TypeScript; `yahoo-finance2` 4.0.6. |
 | Hosting | Local, a single Docker container, or Google Cloud Run (`us-central1`). |

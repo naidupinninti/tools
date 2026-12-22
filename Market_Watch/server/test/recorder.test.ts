@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createGuardedRecorder, floorToMinute, recordOnce } from "../src/recorder.js";
+import { createGuardedRecorder, floorToMinute, recordedSymbols, recordOnce } from "../src/recorder.js";
 import { ProviderError, type Quote } from "../src/providers/types.js";
 import type { TickRow } from "../src/storage/types.js";
 
@@ -12,7 +12,7 @@ function setup(symbols: string[], quotes: Quote[] | (() => Promise<Quote[]>)) {
   const upserts: { minute: Date; rows: TickRow[] }[] = [];
   const getQuote = vi.fn(typeof quotes === "function" ? quotes : async () => quotes);
   const deps = {
-    watchlist: { list: async () => symbols.map((symbol) => ({ symbol, name: null })), replace: vi.fn() },
+    symbols: async () => symbols,
     provider: { name: "fake", getQuote, validateSymbol: vi.fn() },
     ticks: { upsert: vi.fn(async (minute: Date, rows: TickRow[]) => void upserts.push({ minute, rows })) },
     now: () => new Date("2026-12-21T15:30:42.123Z"),
@@ -149,3 +149,20 @@ describe("recordOnce: server-side alert hook", () => {
   });
 });
 
+describe("recordedSymbols", () => {
+  const rows = [
+    { userId: "ann@example.com", symbol: "MSFT" },
+    { userId: "ann@example.com", symbol: "AAPL" },
+    { userId: "bob@example.com", symbol: "AAPL" },
+    { userId: "bob@example.com", symbol: "TSLA" },
+    { userId: "eve@example.com", symbol: "GME" },
+  ];
+
+  it("records the union of allowed users' tickers, once each, sorted", () => {
+    expect(recordedSymbols(rows, (u) => u !== "eve@example.com", 10)).toEqual({ symbols: ["AAPL", "MSFT", "TSLA"], dropped: 0 });
+  });
+
+  it("caps how many are recorded and says how many were left out", () => {
+    expect(recordedSymbols(rows, () => true, 2)).toEqual({ symbols: ["AAPL", "GME"], dropped: 2 });
+  });
+});

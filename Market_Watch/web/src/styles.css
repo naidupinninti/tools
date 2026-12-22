@@ -213,3 +213,19 @@ html { -webkit-text-size-adjust: 100%; }
   .toasts { left: .75rem; right: .75rem; width: auto; bottom: max(.75rem, env(safe-area-inset-bottom)); }
   .chart-wrap, .chart-msg { min-height: 220px; }
 }
+
+/* Accounts: sign-in / request-access screens and the admin page */
+.gate { max-width: 34rem; margin: 3rem auto 0; }
+.gate h1 { margin-bottom: .25rem; }
+.gate section p:first-of-type { margin-top: .5rem; }
+.gsi-button { min-height: 44px; margin: 1rem 0; }
+form.request { display: grid; gap: .4rem; margin: 1rem 0; }
+form.request label { font-weight: 600; margin-top: .4rem; }
+form.request button { justify-self: start; margin-top: .6rem; }
+textarea { font: inherit; color: inherit; background: #0d1117; border: 1px solid #34465a; border-radius: 6px; padding: .4rem .6rem; resize: vertical; }
+.account { margin-bottom: .4rem; }
+a { color: var(--accent); }
+table.users .reason { max-width: 28rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.user-pending { border-color: var(--warn); color: var(--warn); }
+.user-approved { border-color: var(--up); color: var(--up); }
+.user-rejected, .user-revoked { color: var(--muted); }

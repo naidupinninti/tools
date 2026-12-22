@@ -38,18 +38,44 @@ describe("BigQueryTickStore", () => {
 });
 
 describe("BigQueryWatchlistStore", () => {
-  it("lists in position order", async () => {
+  it("lists one user's tickers in position order", async () => {
     const bq = fakeBq([{ symbol: "MSFT", name: "Microsoft" }, { symbol: "AAPL", name: null }]);
-    const list = await new BigQueryWatchlistStore(bq, target).list();
+    const list = await new BigQueryWatchlistStore(bq, target).list("ann@example.com");
     expect(list).toEqual([{ symbol: "MSFT", name: "Microsoft" }, { symbol: "AAPL", name: null }]);
-    expect((bq.query.mock.calls[0]![0] as { query: string }).query).toContain("ORDER BY position");
+    const call = bq.query.mock.calls[0]![0] as { query: string; params: Record<string, unknown> };
+    expect(call.query).toContain("WHERE user_id = @user_id ORDER BY position");
+    expect(call.params).toEqual({ user_id: "ann@example.com" });
   });
 
-  it("replaces atomically in one transaction, preserving order as position", async () => {
+  it("replaces only that user's list, in one transaction, preserving order as position", async () => {
     const bq = fakeBq();
-    await new BigQueryWatchlistStore(bq, target).replace([{ symbol: "B", name: null }, { symbol: "A", name: "a" }]);
-    const call = bq.query.mock.calls[0]![0] as { query: string; params: { entries: unknown[] } };
-    expect(call.query).toMatch(/BEGIN TRANSACTION;[\s\S]*DELETE[\s\S]*INSERT[\s\S]*COMMIT TRANSACTION;/);
+    await new BigQueryWatchlistStore(bq, target).replace("ann@example.com", [{ symbol: "B", name: null }, { symbol: "A", name: "a" }]);
+    const call = bq.query.mock.calls[0]![0] as { query: string; params: { user_id: string; entries: unknown[] } };
+    expect(call.query).toMatch(/BEGIN TRANSACTION;[\s\S]*DELETE FROM \S+ WHERE user_id = @user_id;[\s\S]*INSERT[\s\S]*COMMIT TRANSACTION;/);
+    expect(call.params.user_id).toBe("ann@example.com");
     expect(call.params.entries).toEqual([{ symbol: "B", name: null, position: 0 }, { symbol: "A", name: "a", position: 1 }]);
+  });
+
+  it("runs replaces one at a time (concurrent transactions on one table abort)", async () => {
+    let running = 0;
+    let max = 0;
+    const bq = {
+      query: vi.fn(async () => {
+        max = Math.max(max, ++running);
+        await new Promise((r) => setTimeout(r, 5));
+        running--;
+        return [[]] as [unknown[]];
+      }),
+    };
+    const store = new BigQueryWatchlistStore(bq, target);
+    await Promise.all([store.replace("a@x.com", []), store.replace("b@x.com", []), store.replace("c@x.com", [])]);
+    expect(max).toBe(1);
+    expect(bq.query).toHaveBeenCalledTimes(3);
+  });
+
+  it("listAll returns every user's tickers", async () => {
+    const bq = fakeBq([{ user_id: "a@x.com", symbol: "AAPL" }]);
+    expect(await new BigQueryWatchlistStore(bq, target).listAll()).toEqual([{ userId: "a@x.com", symbol: "AAPL" }]);
+    expect((bq.query.mock.calls[0]![0] as { query: string }).query).toContain("SELECT DISTINCT user_id, symbol");
   });
 });

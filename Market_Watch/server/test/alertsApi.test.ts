@@ -5,12 +5,12 @@ import { createApp } from "../src/app.js";
 import { QuoteService } from "../src/quoteService.js";
 import { AlertService } from "../src/alerts/alertService.js";
 import { PushService, type StoredSubscription } from "../src/push/pushService.js";
-import type { AlertEvent, AlertItem, AlertStore } from "../src/alerts/types.js";
+import type { AlertEvent, AlertItem, AlertStore, Owned } from "../src/alerts/types.js";
 import type { WatchlistEntry } from "../src/storage/types.js";
 
 class MemoryAlertStore implements AlertStore {
-  items: AlertItem[] = [];
-  events: AlertEvent[] = [];
+  items: Owned<AlertItem>[] = [];
+  events: Owned<AlertEvent>[] = [];
   async loadAlerts() { return this.items; }
   async saveAlert() {}
   async deleteAlerts() {}
@@ -49,7 +49,7 @@ describe("alerts + push API", () => {
   let off: { server: Server; base: string };
   beforeAll(async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
-    on = await listen({ alerts, push, watchlistStore: { list: async () => watch, replace: async (e) => void (watch = e) } });
+    on = await listen({ alerts, push, watchlistStore: { list: async () => watch, replace: async (_u, e) => void (watch = e), listAll: async () => [] } });
     off = await listen({});
   });
   afterAll(() => {

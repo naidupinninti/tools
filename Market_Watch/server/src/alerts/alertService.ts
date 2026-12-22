@@ -1,6 +1,8 @@
 /**
- * The cloud copy of the user's stop/target alerts.
+ * The cloud copy of every user's stop/target alerts.
  *
+ * - Each user (lower-case email) has their own levels and alert history; one
+ *   user's calls never see or change another's.
  * - State lives in memory and is written through to the AlertStore (BigQuery).
  *   The Cloud Run service runs as ONE instance, so this memory is the single
  *   source of truth and checks-and-updates below can't race.
@@ -19,6 +21,7 @@ import {
   type AlertStore,
   type Level,
   type LevelKind,
+  type Owned,
   type Side,
 } from "./types.js";
 
@@ -38,9 +41,13 @@ export interface FireResult {
 
 const KINDS: LevelKind[] = ["stop", "target"];
 
+interface UserAlerts {
+  items: Map<string, AlertItem>;
+  events: AlertEvent[];
+}
+
 export class AlertService {
-  private items = new Map<string, AlertItem>();
-  private events: AlertEvent[] = [];
+  private users = new Map<string, UserAlerts>();
   private loading: Promise<void> | null = null;
   private readonly now: () => Date;
   private readonly log: (msg: string, err?: unknown) => void;
@@ -54,13 +61,27 @@ export class AlertService {
   private ready(): Promise<void> {
     this.loading ??= (async () => {
       const [items, events] = await Promise.all([this.opts.store.loadAlerts(), this.opts.store.recentEvents(EVENT_LIMIT)]);
-      this.items = new Map(items.map((i) => [i.symbol, i]));
-      this.events = events;
+      const users = new Map<string, UserAlerts>();
+      const of = (userId: string) => {
+        let u = users.get(userId);
+        if (!u) users.set(userId, (u = { items: new Map(), events: [] }));
+        return u;
+      };
+      for (const { userId, ...item } of items) of(userId).items.set(item.symbol, item);
+      for (const { userId, ...event } of events as Owned<AlertEvent>[]) of(userId).events.push(event);
+      for (const u of users.values()) u.events = u.events.sort((a, b) => b.at.localeCompare(a.at)).slice(0, EVENT_LIMIT);
+      this.users = users;
     })().catch((err) => {
       this.loading = null;
       throw err;
     });
     return this.loading;
+  }
+
+  private user(userId: string): UserAlerts {
+    let u = this.users.get(userId);
+    if (!u) this.users.set(userId, (u = { items: new Map(), events: [] }));
+    return u;
   }
 
   private writes: Promise<void> = Promise.resolve();
@@ -76,123 +97,150 @@ export class AlertService {
     return p;
   }
 
-  async list(): Promise<{ items: AlertItem[]; events: AlertEvent[] }> {
+  async list(userId: string): Promise<{ items: AlertItem[]; events: AlertEvent[] }> {
     await this.ready();
-    return { items: [...this.items.values()], events: [...this.events] };
+    const u = this.users.get(userId);
+    return { items: u ? [...u.items.values()] : [], events: u ? [...u.events] : [] };
   }
 
   /** Sets a ticker's levels; any level given is (re-)armed. Both null removes the ticker's alerts. */
-  async setLevels(symbol: string, side: Side, stop: number | null, target: number | null): Promise<AlertItem | null> {
+  async setLevels(userId: string, symbol: string, side: Side, stop: number | null, target: number | null): Promise<AlertItem | null> {
     await this.ready();
+    const u = this.user(userId);
     if (stop === null && target === null) {
-      this.items.delete(symbol);
-      await this.persist("delete", () => this.opts.store.deleteAlerts([symbol]));
+      u.items.delete(symbol);
+      await this.persist("delete", () => this.opts.store.deleteAlerts(userId, [symbol]));
       return null;
     }
     const arm = (v: number | null): Level | null => (v === null ? null : { value: v, state: "armed" });
     const item: AlertItem = { symbol, side, stop: arm(stop), target: arm(target), updatedAt: this.now().toISOString() };
-    this.items.set(symbol, item);
-    await this.persist("save", () => this.opts.store.saveAlert(item));
+    u.items.set(symbol, item);
+    await this.persist("save", () => this.opts.store.saveAlert(userId, item));
     return item;
   }
 
   /** Arms or disarms one level. Returns null if there's no such level. */
-  async setState(symbol: string, kind: LevelKind, state: "armed" | "disarmed"): Promise<AlertItem | null> {
+  async setState(userId: string, symbol: string, kind: LevelKind, state: "armed" | "disarmed"): Promise<AlertItem | null> {
     await this.ready();
-    const cur = this.items.get(symbol);
+    const u = this.user(userId);
+    const cur = u.items.get(symbol);
     const level = cur?.[kind];
     if (!cur || !level) return null;
     const item: AlertItem = { ...cur, [kind]: { ...level, state }, updatedAt: this.now().toISOString() };
-    this.items.set(symbol, item);
-    await this.persist("save", () => this.opts.store.saveAlert(item));
+    u.items.set(symbol, item);
+    await this.persist("save", () => this.opts.store.saveAlert(userId, item));
     return item;
   }
 
   /**
    * One-time migration of alerts that lived only in a browser. Ignored when the
-   * server already has alerts, so a second browser can't overwrite them.
+   * server already has alerts for this user, so a second browser can't overwrite them.
    */
-  async importItems(items: Omit<AlertItem, "updatedAt">[]): Promise<{ imported: number }> {
+  async importItems(userId: string, items: Omit<AlertItem, "updatedAt">[]): Promise<{ imported: number }> {
     await this.ready();
-    if (this.items.size > 0) return { imported: 0 };
+    const u = this.user(userId);
+    if (u.items.size > 0) return { imported: 0 };
     const at = this.now().toISOString();
     for (const i of items) {
       if (!i.stop && !i.target) continue;
       const item: AlertItem = { ...i, updatedAt: at };
-      this.items.set(i.symbol, item);
-      await this.persist("import", () => this.opts.store.saveAlert(item));
+      u.items.set(i.symbol, item);
+      await this.persist("import", () => this.opts.store.saveAlert(userId, item));
     }
-    return { imported: this.items.size };
+    return { imported: u.items.size };
   }
 
-  /** Drops alerts for tickers no longer in the watchlist. */
-  async prune(keep: string[]): Promise<void> {
+  /** Drops a user's alerts for tickers no longer in their watchlist. */
+  async prune(userId: string, keep: string[]): Promise<void> {
     await this.ready();
-    const gone = [...this.items.keys()].filter((s) => !keep.includes(s));
+    const u = this.users.get(userId);
+    if (!u) return;
+    const gone = [...u.items.keys()].filter((s) => !keep.includes(s));
     if (!gone.length) return;
-    for (const s of gone) this.items.delete(s);
-    await this.persist("prune", () => this.opts.store.deleteAlerts(gone));
+    for (const s of gone) u.items.delete(s);
+    await this.persist("prune", () => this.opts.store.deleteAlerts(userId, gone));
   }
 
   /**
    * Fires one level if it is armed, has this value, and `price` crosses it.
    * Used by the browser; returns fired:false if someone else fired it first.
    */
-  async fire(symbol: string, kind: LevelKind, level: number, price: number, origin: AlertEvent["origin"]): Promise<FireResult> {
+  async fire(userId: string, symbol: string, kind: LevelKind, level: number, price: number, origin: AlertEvent["origin"]): Promise<FireResult> {
     await this.ready();
-    const event = this.tryFire(symbol, kind, price, origin, level);
+    const event = this.tryFire(userId, symbol, kind, price, origin, level);
     if (!event) return { fired: false };
-    await this.afterFire([event]);
+    await this.afterFire(userId, [event]);
     return { fired: true, event };
   }
 
-  /** Checks every armed level against fresh prices (the scheduler's minute run). */
-  async evaluate(quotes: { symbol: string; price: number }[]): Promise<AlertEvent[]> {
+  /**
+   * Checks every user's armed levels against fresh prices (the scheduler's
+   * minute run). Users for whom `isActive` is false (access removed) are skipped.
+   */
+  async evaluate(quotes: { symbol: string; price: number }[], isActive: (userId: string) => boolean = () => true): Promise<AlertEvent[]> {
     await this.ready();
-    const events: AlertEvent[] = [];
-    for (const q of quotes) {
-      for (const kind of KINDS) {
-        const e = this.tryFire(q.symbol, kind, q.price, "server");
-        if (e) events.push(e);
+    const all: AlertEvent[] = [];
+    for (const userId of [...this.users.keys()]) {
+      if (!isActive(userId)) continue;
+      const events: AlertEvent[] = [];
+      for (const q of quotes) {
+        for (const kind of KINDS) {
+          const e = this.tryFire(userId, q.symbol, kind, q.price, "server");
+          if (e) events.push(e);
+        }
+      }
+      if (events.length) {
+        await this.afterFire(userId, events);
+        all.push(...events);
       }
     }
-    if (events.length) await this.afterFire(events);
-    return events;
+    return all;
   }
 
-  async clearEvents(): Promise<void> {
+  async clearEvents(userId: string): Promise<void> {
     await this.ready();
-    this.events = [];
-    await this.persist("clear events", () => this.opts.store.clearEvents());
+    this.user(userId).events = [];
+    await this.persist("clear events", () => this.opts.store.clearEvents(userId));
   }
 
   /** Synchronous check-and-set: the heart of "fires exactly once". */
-  private tryFire(symbol: string, kind: LevelKind, price: number, origin: AlertEvent["origin"], expected?: number): AlertEvent | null {
-    const item = this.items.get(symbol);
+  private tryFire(
+    userId: string,
+    symbol: string,
+    kind: LevelKind,
+    price: number,
+    origin: AlertEvent["origin"],
+    expected?: number,
+  ): AlertEvent | null {
+    const u = this.users.get(userId);
+    const item = u?.items.get(symbol);
     const level = item?.[kind];
-    if (!item || !level || level.state !== "armed" || !Number.isFinite(price)) return null;
+    if (!u || !item || !level || level.state !== "armed" || !Number.isFinite(price)) return null;
     if (expected !== undefined && level.value !== expected) return null;
     if (!isLevelHit(item.side, kind, level.value, price)) return null;
     const at = this.now().toISOString();
-    this.items.set(symbol, { ...item, [kind]: { ...level, state: "triggered" }, updatedAt: at });
+    u.items.set(symbol, { ...item, [kind]: { ...level, state: "triggered" }, updatedAt: at });
     const event: AlertEvent = { id: randomUUID(), symbol, side: item.side, kind, level: level.value, price, at, origin };
-    this.events = [event, ...this.events].slice(0, EVENT_LIMIT);
+    u.events = [event, ...u.events].slice(0, EVENT_LIMIT);
     return event;
   }
 
-  private async afterFire(events: AlertEvent[]) {
+  private async afterFire(userId: string, events: AlertEvent[]) {
+    const u = this.user(userId);
     const symbols = new Set(events.map((e) => e.symbol));
     await Promise.all([
-      ...[...symbols].map((s) => this.persist("save", async () => {
-        const item = this.items.get(s);
-        if (item) await this.opts.store.saveAlert(item);
-      })),
-      ...events.map((e) => this.persist("event", () => this.opts.store.appendEvent(e))),
+      ...[...symbols].map((s) =>
+        this.persist("save", async () => {
+          const item = u.items.get(s);
+          if (item) await this.opts.store.saveAlert(userId, item);
+        }),
+      ),
+      ...events.map((e) => this.persist("event", () => this.opts.store.appendEvent(userId, e))),
     ]);
     const notifier = this.opts.notifier;
     if (notifier) {
       // Don't make the caller wait for push delivery.
-      for (const e of events) void notifier.notify(e).catch((err) => this.log("alerts: push failed", err));
+      for (const e of events) void notifier.notify(userId, e).catch((err) => this.log("alerts: push failed", err));
     }
   }
 }

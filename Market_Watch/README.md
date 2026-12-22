@@ -68,6 +68,8 @@ Market_Watch/
 │   │   ├── recorder.ts           # 1-tick-per-minute recorder (+ guard)
 │   │   ├── recorder-main.ts      # run one recording pass manually
 │   │   ├── gcp.ts                # BigQuery wiring from env vars
+│   │   ├── auth/                 # Google sign-in, session cookie, user list + approvals, access gate
+│   │   ├── mail/                 # access-request and decision emails (Gmail SMTP)
 │   │   ├── history/              # market.ts (NY time, range windows), historyService.ts (BigQuery or online)
 │   │   ├── storage/              # WatchlistStore / TickStore / HistoryStore + BigQuery implementation
 │   │   └── providers/
@@ -80,8 +82,9 @@ Market_Watch/
     ├── index.html
     ├── vite.config.ts            # dev proxy /api → backend
     ├── src/
+    │   ├── Root.tsx              # sign-in / request access / admin page / app
     │   ├── App.tsx               # state, polling, alert evaluation, notifications
-    │   ├── components/           # AddSymbols, QuoteRow, LevelsEditor, Toasts, AlertHistory, HistoryPanel
+    │   ├── components/           # AddSymbols, QuoteRow, LevelsEditor, Toasts, AlertHistory, HistoryPanel, AccessGate, AdminPage
     │   ├── hooks/usePolling.ts   # interval + Page Visibility + online handling
     │   └── lib/                  # triggers, levels, staleness, storage, notify, api, format, history (chart math)
     └── test/                     # trigger logic, level validation, staleness, chart math
@@ -123,6 +126,16 @@ npm install
 | `ALPACA_DATA_URL`, `ALPACA_TRADING_URL` | `https://data.alpaca.markets`, `https://paper-api.alpaca.markets` | server | Alpaca hosts. Live-trading keys need `ALPACA_TRADING_URL=https://api.alpaca.markets`. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | — | server | Web Push for alerts with the app closed (cloud only). Keys come from Secret Manager (`setup.sh` creates them); `deploy.sh` sets the subject to the service URL. **Secret.** |
 | `VITE_REFRESH_INTERVAL_MS` | `15000` | web (build time) | Polling interval while the tab is visible |
+| `AUTH_MODE` | off | server | `google`: Google sign-in with admin approval (the cloud deployment). Otherwise there are no accounts and everyone is `LOCAL_USER_EMAIL`. |
+| `LOCAL_USER_EMAIL` | `local` | server | Without accounts: whose data the local run uses (set it to your Gmail address to see your cloud data from a local run against BigQuery) |
+| `GOOGLE_CLIENT_ID` | — | server | OAuth web client for "Sign in with Google" (`AUTH_MODE=google`) |
+| `SESSION_SECRET` | — | server | Signs the sign-in cookie, 32+ characters. **Secret** (Secret Manager in the cloud). |
+| `ADMIN_EMAILS` | — | server | Comma-separated Google accounts that are always allowed, approve requests and get the request emails |
+| `SMTP_USERNAME`, `SMTP_PASSWORD` | — | server | Gmail address and its App Password for the emails. Without them, emails are skipped. **The password is a secret.** |
+| `SMTP_HOST`, `SMTP_PORT` | `smtp.gmail.com`, `587` | server | Mail server |
+| `PUBLIC_BASE_URL` | request's address | server | Base of the links in emails (`deploy.sh` sets the service URL) |
+| `SCHEDULER_AUDIENCE`, `SCHEDULER_SA_EMAIL` | — | server | With sign-in on, `/internal/record` accepts only a Google token for this audience from this service account; without them it refuses every call |
+| `MAX_RECORDED_SYMBOLS` | `200` | server | Most tickers the minute recorder captures (all users' watchlists combined) |
 
 No secrets are needed for Yahoo. The Alpaca keys go in `.env` (which is
 git-ignored), never in code.
@@ -256,7 +269,7 @@ Deployed to project **`market-watch-fr299`** in **`us-central1`**.
 
 ```mermaid
 flowchart LR
-  B[Browser] -->|Google sign-in via IAP| S[Cloud Run service<br/>market-watch<br/>web app + API, 1 instance]
+  B[Browser] -->|Sign in with Google<br/>approved users only| S[Cloud Run service<br/>market-watch<br/>web app + API, 1 instance]
   B -. watchlist changes .-> S
   S -->|PUT /api/watchlist| WL[(BigQuery<br/>market_watch.watchlist)]
   SCH[Cloud Scheduler<br/>every minute, Mon–Fri 09:00–15:59 ET] -->|POST /internal/record<br/>OIDC| S
@@ -289,7 +302,8 @@ Yahoo's market state for every quote.
 - The table is partitioned by day on `minute_ts` and clustered by `symbol`, so queries over a date range for a few tickers read very little data.
 - **Data is kept forever** (no partition expiration).
 - `market_watch.price_ticks_clean` is a view that always returns at most one row per `(symbol, minute_ts)`. **Query the view.** Writes are already de-duplicated, but the view is a safety net for the brief moment during a redeploy when two app instances could overlap.
-- `market_watch.watchlist` holds the tickers to record. The app writes it whenever you add, remove or reorder tickers. Stop/target alerts stay in your browser and aren't sent to the cloud.
+- `market_watch.watchlist` holds each user's tickers (`user_id` is their Google account). The app writes it whenever someone adds, removes or reorders tickers, and the recorder captures every approved user's tickers. `alerts`, `alert_events` and `push_subscriptions` are per user in the same way.
+- `market_watch.users` lists everyone who asked for access, with the admin's decision.
 
 Example query: one ticker's prices for today.
 
@@ -300,59 +314,64 @@ WHERE symbol = 'AAPL' AND DATE(minute_ts) = CURRENT_DATE()
 ORDER BY minute_ts;
 ```
 
-### Opening the deployed app
+### Accounts: sign-in and approval
 
-The app is **private**: only the Google account in `ALLOWED_USER` may call it, and anonymous requests get HTTP 403.
+The service URL is public, but only approved people can use the app:
 
-```bash
-gcloud run services proxy market-watch --project market-watch-fr299 --region us-central1 --port 8080
-# then open http://localhost:8080
-```
+1. Someone opens the link and signs in with Google.
+2. A new account sees a **Request access** form (name and a reason). Every
+   address in `ADMIN_EMAILS` gets an email with a link to **`/admin`**.
+3. On `/admin` an admin approves or rejects the request; the person is emailed
+   the decision. Access can be removed later (no email) and restored.
+4. Each approved person has their **own** watchlist, alert levels, alert history
+   and push devices. Recorded price history is shared.
+
+Admins are always allowed and don't need to ask. Removing someone's access takes
+effect on their next request, and their alerts stop being checked. Signing out
+also turns off alerts on that device, so the next person to use it doesn't get
+your notifications.
 
 The cloud app lives at a different address from your local one, so it starts
-with an empty browser watchlist and loads the list stored in BigQuery. After
+with an empty browser watchlist and loads your list stored in BigQuery. After
 that, the browser's list is the source of truth and is pushed to BigQuery on
 every change.
 
-#### Plain browser link with Google sign-in (IAP)
+#### One-time setup
 
-Instead of the proxy, the service can sit behind Identity-Aware Proxy, so the
-service URL opens directly after Google sign-in. Projects outside a Google
-Workspace organization need a one-time manual setup:
-
-1. In the Cloud Console for **your project**, go to **Google Auth Platform**.
-   Fill in **Branding**. Under **Audience**, choose **External**, leave it in
-   **Testing** and add yourself as a test user.
-2. Under **Clients**, create an OAuth client of type **Web application**.
-   Its Client ID must start with your project number.
-3. Deploy once with IAP turned on, so the service appears on the IAP page:
+1. **OAuth client.** In the Cloud Console, **Google Auth Platform → Clients**,
+   use a client of type **Web application** (the one made for IAP works). Add:
+   - Authorized JavaScript origin: the service URL, e.g. `https://market-watch-….run.app`
+   - Authorized redirect URI: `<service URL>/auth/google/callback` (used by the
+     iPhone Home Screen app, where Google's popup doesn't work reliably)
+   - For local testing, also `http://localhost:5173` and `http://localhost:8787` as origins.
+2. **Publish the consent screen.** In **Audience**, click **Publish app** so it is
+   **In production**. While it is in *Testing*, only listed test users can sign in.
+   The app asks only for basic profile and email, which doesn't need Google's review.
+3. **Data, secrets and email.** Run setup once more. It creates the `users`
+   table and the session key, adds `user_id` to the existing tables, assigns
+   data from before accounts to `OWNER_EMAIL`, and stores the Gmail App Password.
+   To reuse DocMind's App Password, copy its secret:
    ```bash
-   PROJECT_ID=… ALLOWED_USER=you@gmail.com ACCESS_MODE=iap \
-     IAP_CLIENT_ID=<client id> infra/deploy.sh
+   PROJECT_ID=market-watch-fr299 OWNER_EMAIL=you@gmail.com \
+     SMTP_PASSWORD_FROM=<docmind project>/docmind-smtp-password infra/setup.sh
    ```
-4. Go to **Security → Identity-Aware Proxy**, open the settings for the
-   `market-watch` service, choose a **custom OAuth client**, and enter the
-   Client ID and secret. Keep the secret in the Console; nothing in this repo
-   stores it.
-5. On the OAuth client, add the redirect URI
-   `https://iap.googleapis.com/v1/oauth/clientIds/<client id>:handleRedirect`.
-
-Until step 4 is done, the URL shows "Empty Google Account OAuth client
-ID(s)/secret(s)". In IAP mode the deploy script also lets the per-minute
-scheduler through IAP, with its token issued for `IAP_CLIENT_ID`. Without that,
-recording would stop silently. Always pass the same `ACCESS_MODE` and
-`IAP_CLIENT_ID` when you redeploy. A deploy without them switches the service
-back to private (proxy) mode.
+   (or `SMTP_PASSWORD=<app password>`; the value is piped into Secret Manager and never printed).
+4. **Deploy:**
+   ```bash
+   PROJECT_ID=market-watch-fr299 ADMIN_EMAILS=you@gmail.com \
+     GOOGLE_CLIENT_ID=<client id> SMTP_USERNAME=you@gmail.com infra/deploy.sh
+   ```
+   This turns IAP off and makes the URL public; the app's sign-in protects it.
 
 ### Scripts (`infra/`)
 
 | Script | What it does |
 |---|---|
-| `PROJECT_ID=… infra/setup.sh` | One-time and safe to re-run: enables APIs; creates the BigQuery dataset, tables and view (and adds newer columns such as `source`), the Artifact Registry repo, and two service accounts. Grants least-privilege access: the runner can edit only the `market_watch` dataset. |
-| `PROJECT_ID=… ALLOWED_USER=you@gmail.com infra/deploy.sh` | Builds with Cloud Build and deploys the Cloud Run service (private, max 1 instance) and the every-minute Cloud Scheduler job. `SKIP_BUILD=1 TAG=…` reuses an existing image. Passes the Alpaca keys from Secret Manager when the two secrets exist. `ACCESS_MODE=iap IAP_CLIENT_ID=…` puts it behind IAP (see above). |
+| `PROJECT_ID=… [OWNER_EMAIL=…] [SMTP_PASSWORD_FROM=…] infra/setup.sh` | One-time and safe to re-run: enables APIs; creates the BigQuery dataset, tables and view (and adds newer columns such as `source` and `user_id`), the session key and email-password secrets, the Artifact Registry repo, and two service accounts. Grants least-privilege access: the runner can edit only the `market_watch` dataset. |
+| `PROJECT_ID=… ADMIN_EMAILS=… GOOGLE_CLIENT_ID=… [SMTP_USERNAME=…] infra/deploy.sh` | Builds with Cloud Build and deploys the Cloud Run service (public URL, Google sign-in, max 1 instance) and the every-minute Cloud Scheduler job. `SKIP_BUILD=1 TAG=…` reuses an existing image. Passes the Alpaca keys and VAPID keys from Secret Manager when they exist. |
 | `PROJECT_ID=… infra/teardown.sh` | Removes the scheduler and service. Data is **kept** unless `DELETE_DATA=yes`. |
 
-Google credentials come from the service accounts attached to Cloud Run. No key files exist anywhere. The only third-party keys (Alpaca) live in Secret Manager.
+Google credentials come from the service accounts attached to Cloud Run. No key files exist anywhere. The Alpaca keys, VAPID keys, session key and Gmail App Password live in Secret Manager.
 
 ### Cost (estimate, ~20 tickers)
 
@@ -392,7 +411,7 @@ Google credentials come from the service accounts attached to Cloud Run. No key 
 | Position side | LONG **and** SHORT, chosen per ticker |
 | After firing | FIRE_ONCE_THEN_DISARM, with a manual **Re-arm** button. Stop and target are tracked independently. |
 | Yahoo library | `yahoo-finance2` (Node) v4.0.6 |
-| Users | SINGLE_USER_LOCAL, no authentication |
+| Users | Cloud: Google sign-in, admin approval, data per user (see "Accounts"). Local: one user, no sign-in. |
 | Persistence | `localStorage` (watchlist, levels, alert history, sound setting) |
 | Frontend / backend | React 19 + TypeScript + Vite / Node 22+ + Express 5 + TypeScript |
 | Hosting | localhost, plus a Dockerfile (single container) |
