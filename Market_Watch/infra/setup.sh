@@ -66,7 +66,7 @@ bqq() { bq --project_id="$PROJECT_ID" --location="$REGION" query --use_legacy_sq
 for t in watchlist alerts alert_events push_subscriptions; do
   echo "==> ${t}: user_id column"
   bqq "ALTER TABLE \`${PROJECT_ID}.${DATASET}.${t}\` ADD COLUMN IF NOT EXISTS user_id STRING
-       OPTIONS (description = 'Owner: the user''s Google account, lower-case')"
+       OPTIONS (description = 'Owner: Google account of the user, lower-case')"
 done
 
 if [[ -n "${OWNER_EMAIL:-}" ]]; then
