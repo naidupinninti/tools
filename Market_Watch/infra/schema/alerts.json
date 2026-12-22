@@ -1,5 +1,6 @@
 [
-  {"name": "symbol", "type": "STRING", "mode": "REQUIRED", "description": "Ticker, upper-case; one row per ticker"},
+  {"name": "user_id", "type": "STRING", "mode": "NULLABLE", "description": "Owner: the user's Google account, lower-case"},
+  {"name": "symbol", "type": "STRING", "mode": "REQUIRED", "description": "Ticker, upper-case; one row per user and ticker"},
   {"name": "side", "type": "STRING", "mode": "REQUIRED", "description": "long | short"},
   {"name": "stop_level", "type": "FLOAT64", "mode": "NULLABLE"},
   {"name": "stop_state", "type": "STRING", "mode": "NULLABLE", "description": "armed | triggered | disarmed"},

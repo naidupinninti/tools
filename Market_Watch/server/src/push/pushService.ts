@@ -1,5 +1,7 @@
 /**
- * Web Push to the user's devices (iPhone Home Screen app, desktop browsers).
+ * Web Push to each user's devices (iPhone Home Screen app, desktop browsers).
+ * A device belongs to the user who last turned alerts on with it; an alert goes
+ * only to its owner's devices.
  *
  * Protocol details (Apple's "Sending web push notifications in web apps and
  * browsers", checked 2026-12-22; same standard as other browsers):
@@ -15,6 +17,8 @@ import { sendNotification, type PushSubscription, type RequestOptions } from "we
 import { describeAlert, type AlertEvent, type AlertNotifier } from "../alerts/types.js";
 
 export interface StoredSubscription {
+  /** Owner: the user's lower-case email. */
+  userId: string;
   endpoint: string;
   keys: { p256dh: string; auth: string };
   userAgent: string | null;
@@ -101,34 +105,37 @@ export class PushService implements AlertNotifier {
     return this.subs!;
   }
 
-  async subscribe(raw: unknown, userAgent: string | null): Promise<void> {
+  /** Turns alerts on for this device. A device another user had is handed over to this one. */
+  async subscribe(userId: string, raw: unknown, userAgent: string | null): Promise<void> {
     const parsed = parseSubscription(raw);
     const subs = await this.all();
-    const sub: StoredSubscription = { ...parsed, userAgent: userAgent?.slice(0, 300) ?? null, createdAt: this.now().toISOString() };
+    const sub: StoredSubscription = { userId, ...parsed, userAgent: userAgent?.slice(0, 300) ?? null, createdAt: this.now().toISOString() };
     subs.set(sub.endpoint, sub);
     await this.store.save(sub);
   }
 
-  async unsubscribe(endpoint: string): Promise<void> {
+  /** Only the device's owner can turn it off. */
+  async unsubscribe(userId: string, endpoint: string): Promise<void> {
     const subs = await this.all();
+    if (subs.get(endpoint)?.userId !== userId) return;
     subs.delete(endpoint);
     await this.store.delete(endpoint);
   }
 
-  async isSubscribed(endpoint: string): Promise<boolean> {
-    return (await this.all()).has(endpoint);
+  async isSubscribed(userId: string, endpoint: string): Promise<boolean> {
+    return (await this.all()).get(endpoint)?.userId === userId;
   }
 
-  async notify(event: AlertEvent): Promise<void> {
+  async notify(userId: string, event: AlertEvent): Promise<void> {
     const { title, body } = describeAlert(event);
-    const summary = await this.send({ title, body, tag: event.id, url: "/" });
+    const summary = await this.send({ title, body, tag: event.id, url: "/" }, { userId });
     console.log(JSON.stringify({ severity: "INFO", message: "push", symbol: event.symbol, kind: event.kind, origin: event.origin, ...summary }));
   }
 
-  /** Sends to every device, or only to `endpoint` (the "test" button). */
-  async send(payload: PushPayload, endpoint?: string): Promise<SendSummary> {
+  /** Sends to every device of `userId`, or only to `endpoint` among them (the "test" button). */
+  async send(payload: PushPayload, to: { userId: string; endpoint?: string }): Promise<SendSummary> {
     const subs = await this.all();
-    const targets = [...subs.values()].filter((s) => !endpoint || s.endpoint === endpoint);
+    const targets = [...subs.values()].filter((s) => s.userId === to.userId && (!to.endpoint || s.endpoint === to.endpoint));
     const summary: SendSummary = { sent: 0, removed: 0, failed: 0 };
     const body = JSON.stringify(payload);
     await Promise.all(

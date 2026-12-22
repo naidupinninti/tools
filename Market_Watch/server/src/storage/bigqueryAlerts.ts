@@ -1,14 +1,16 @@
 /**
  * BigQuery persistence for server-side alerts and Web Push devices. Tables are
  * created by infra/setup.sh (schemas in infra/schema/):
- *   <dataset>.alerts              one row per ticker with alert levels
- *   <dataset>.alert_events        alert history (newest 50 are shown)
- *   <dataset>.push_subscriptions  one row per device with alerts turned on
+ *   <dataset>.alerts              one row per (user, ticker) with alert levels
+ *   <dataset>.alert_events        alert history (each user's newest 50 are shown)
+ *   <dataset>.push_subscriptions  one row per device with alerts turned on, with its user
+ * user_id is the user's lower-case email. Rows without one (from before
+ * accounts, if setup.sh hasn't assigned them yet) are ignored.
  * `at` is a reserved word in BigQuery SQL, so it is always quoted.
  * All writes are DML with typed parameters. Reads happen once at startup; the
  * running service keeps the state in memory (see alerts/alertService.ts).
  */
-import type { AlertEvent, AlertItem, AlertStore, Level, LevelState, Side } from "../alerts/types.js";
+import type { AlertEvent, AlertItem, AlertStore, Level, LevelState, Owned, Side } from "../alerts/types.js";
 import type { StoredSubscription, SubscriptionStore } from "../push/pushService.js";
 import { bqTime, table, type BigQueryLike, type BigQueryTarget } from "./bigquery.js";
 
@@ -26,11 +28,13 @@ export class BigQueryAlertStore implements AlertStore {
     return this.bq.query({ query, params, types, location: this.target.location });
   }
 
-  async loadAlerts(): Promise<AlertItem[]> {
+  async loadAlerts(): Promise<Owned<AlertItem>[]> {
     const [rows] = await this.q(
-      `SELECT symbol, side, stop_level, stop_state, target_level, target_state, updated_at FROM ${table(this.target, "alerts")}`,
+      `SELECT user_id, symbol, side, stop_level, stop_state, target_level, target_state, updated_at FROM ${table(this.target, "alerts")}
+WHERE user_id IS NOT NULL`,
     );
     return (rows as Row[]).map((r) => ({
+      userId: String(r.user_id),
       symbol: String(r.symbol),
       side: r.side as Side,
       stop: level(r.stop_level, r.stop_state),
@@ -39,15 +43,16 @@ export class BigQueryAlertStore implements AlertStore {
     }));
   }
 
-  async saveAlert(item: AlertItem): Promise<void> {
+  async saveAlert(userId: string, item: AlertItem): Promise<void> {
     await this.q(
       `MERGE ${table(this.target, "alerts")} T
-USING (SELECT @symbol AS symbol) S ON T.symbol = S.symbol
+USING (SELECT @user_id AS user_id, @symbol AS symbol) S ON T.user_id = S.user_id AND T.symbol = S.symbol
 WHEN MATCHED THEN UPDATE SET side = @side, stop_level = @stop_level, stop_state = @stop_state,
   target_level = @target_level, target_state = @target_state, updated_at = @updated_at
-WHEN NOT MATCHED THEN INSERT (symbol, side, stop_level, stop_state, target_level, target_state, updated_at)
-  VALUES (@symbol, @side, @stop_level, @stop_state, @target_level, @target_state, @updated_at)`,
+WHEN NOT MATCHED THEN INSERT (user_id, symbol, side, stop_level, stop_state, target_level, target_state, updated_at)
+  VALUES (@user_id, @symbol, @side, @stop_level, @stop_state, @target_level, @target_state, @updated_at)`,
       {
+        user_id: userId,
         symbol: item.symbol,
         side: item.side,
         stop_level: item.stop?.value ?? null,
@@ -57,6 +62,7 @@ WHEN NOT MATCHED THEN INSERT (symbol, side, stop_level, stop_state, target_level
         updated_at: new Date(item.updatedAt),
       },
       {
+        user_id: "STRING",
         symbol: "STRING",
         side: "STRING",
         stop_level: "FLOAT64",
@@ -68,27 +74,35 @@ WHEN NOT MATCHED THEN INSERT (symbol, side, stop_level, stop_state, target_level
     );
   }
 
-  async deleteAlerts(symbols: string[]): Promise<void> {
+  async deleteAlerts(userId: string, symbols: string[]): Promise<void> {
     if (!symbols.length) return;
-    await this.q(`DELETE FROM ${table(this.target, "alerts")} WHERE symbol IN UNNEST(@symbols)`, { symbols }, { symbols: ["STRING"] });
-  }
-
-  async appendEvent(e: AlertEvent): Promise<void> {
     await this.q(
-      `INSERT INTO ${table(this.target, "alert_events")} (id, symbol, side, kind, level, price, \`at\`, origin)
-VALUES (@id, @symbol, @side, @kind, @level, @price, @at, @origin)`,
-      { ...e, at: new Date(e.at) },
-      { id: "STRING", symbol: "STRING", side: "STRING", kind: "STRING", level: "FLOAT64", price: "FLOAT64", at: "TIMESTAMP", origin: "STRING" },
+      `DELETE FROM ${table(this.target, "alerts")} WHERE user_id = @user_id AND symbol IN UNNEST(@symbols)`,
+      { user_id: userId, symbols },
+      { user_id: "STRING", symbols: ["STRING"] },
     );
   }
 
-  async recentEvents(limit: number): Promise<AlertEvent[]> {
+  async appendEvent(userId: string, e: AlertEvent): Promise<void> {
+    await this.q(
+      `INSERT INTO ${table(this.target, "alert_events")} (user_id, id, symbol, side, kind, level, price, \`at\`, origin)
+VALUES (@user_id, @id, @symbol, @side, @kind, @level, @price, @at, @origin)`,
+      { ...e, user_id: userId, at: new Date(e.at) },
+      { user_id: "STRING", id: "STRING", symbol: "STRING", side: "STRING", kind: "STRING", level: "FLOAT64", price: "FLOAT64", at: "TIMESTAMP", origin: "STRING" },
+    );
+  }
+
+  async recentEvents(limit: number): Promise<Owned<AlertEvent>[]> {
     const [rows] = await this.q(
-      `SELECT id, symbol, side, kind, level, price, \`at\`, origin FROM ${table(this.target, "alert_events")} ORDER BY \`at\` DESC LIMIT @limit`,
+      `SELECT user_id, id, symbol, side, kind, level, price, \`at\`, origin FROM ${table(this.target, "alert_events")}
+WHERE user_id IS NOT NULL
+QUALIFY ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY \`at\` DESC) <= @limit
+ORDER BY \`at\` DESC`,
       { limit },
       { limit: "INT64" },
     );
     return (rows as Row[]).map((r) => ({
+      userId: String(r.user_id),
       id: String(r.id),
       symbol: String(r.symbol),
       side: r.side as Side,
@@ -100,8 +114,8 @@ VALUES (@id, @symbol, @side, @kind, @level, @price, @at, @origin)`,
     }));
   }
 
-  async clearEvents(): Promise<void> {
-    await this.q(`DELETE FROM ${table(this.target, "alert_events")} WHERE TRUE`);
+  async clearEvents(userId: string): Promise<void> {
+    await this.q(`DELETE FROM ${table(this.target, "alert_events")} WHERE user_id = @user_id`, { user_id: userId }, { user_id: "STRING" });
   }
 }
 
@@ -110,10 +124,12 @@ export class BigQuerySubscriptionStore implements SubscriptionStore {
 
   async list(): Promise<StoredSubscription[]> {
     const [rows] = await this.bq.query({
-      query: `SELECT endpoint, p256dh, auth, user_agent, created_at FROM ${table(this.target, "push_subscriptions")}`,
+      query: `SELECT user_id, endpoint, p256dh, auth, user_agent, created_at FROM ${table(this.target, "push_subscriptions")}
+WHERE user_id IS NOT NULL`,
       location: this.target.location,
     });
     return (rows as Row[]).map((r) => ({
+      userId: String(r.user_id),
       endpoint: String(r.endpoint),
       keys: { p256dh: String(r.p256dh), auth: String(r.auth) },
       userAgent: (r.user_agent as string | null) ?? null,
@@ -125,11 +141,11 @@ export class BigQuerySubscriptionStore implements SubscriptionStore {
     await this.bq.query({
       query: `MERGE ${table(this.target, "push_subscriptions")} T
 USING (SELECT @endpoint AS endpoint) S ON T.endpoint = S.endpoint
-WHEN MATCHED THEN UPDATE SET p256dh = @p256dh, auth = @auth, user_agent = @user_agent
-WHEN NOT MATCHED THEN INSERT (endpoint, p256dh, auth, user_agent, created_at)
-  VALUES (@endpoint, @p256dh, @auth, @user_agent, @created_at)`,
-      params: { endpoint: s.endpoint, p256dh: s.keys.p256dh, auth: s.keys.auth, user_agent: s.userAgent, created_at: new Date(s.createdAt) },
-      types: { endpoint: "STRING", p256dh: "STRING", auth: "STRING", user_agent: "STRING", created_at: "TIMESTAMP" },
+WHEN MATCHED THEN UPDATE SET user_id = @user_id, p256dh = @p256dh, auth = @auth, user_agent = @user_agent
+WHEN NOT MATCHED THEN INSERT (user_id, endpoint, p256dh, auth, user_agent, created_at)
+  VALUES (@user_id, @endpoint, @p256dh, @auth, @user_agent, @created_at)`,
+      params: { user_id: s.userId, endpoint: s.endpoint, p256dh: s.keys.p256dh, auth: s.keys.auth, user_agent: s.userAgent, created_at: new Date(s.createdAt) },
+      types: { user_id: "STRING", endpoint: "STRING", p256dh: "STRING", auth: "STRING", user_agent: "STRING", created_at: "TIMESTAMP" },
       location: this.target.location,
     });
   }

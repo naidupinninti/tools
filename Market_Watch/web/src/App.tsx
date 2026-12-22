@@ -41,11 +41,13 @@ import { QuoteRow } from "./components/QuoteRow";
 import { HistoryPanel } from "./components/HistoryPanel";
 import { Toasts } from "./components/Toasts";
 import { PushSettings } from "./components/PushSettings";
+import { signOutHere } from "./lib/account";
 
 const REFRESH_MS = Math.max(1000, Number(import.meta.env.VITE_REFRESH_INTERVAL_MS) || 15_000);
 const MAX_TOASTS = 5;
 
-export function App() {
+/** `account`: the signed-in user, or null when the server has no accounts (local run). */
+export function App({ account = null }: { account?: { email: string; isAdmin: boolean } | null }) {
   // Watchlist lives in a ref as well as state so alert evaluation always sees
   // the latest armed/triggered flags synchronously (no double-fires).
   const [watchlist, setWatchlistState] = useState<WatchItem[]>(loadWatchlist);
@@ -325,6 +327,19 @@ export function App() {
           </p>
         </div>
         <div className="status" role="status" aria-live="polite">
+          {account && (
+            <div className="small muted account">
+              {account.email}
+              {account.isAdmin && (
+                <>
+                  {" · "}
+                  <a href="/admin">Access requests</a>
+                </>
+              )}
+              {" · "}
+              <button type="button" className="link" onClick={() => void signOutHere()}>Sign out</button>
+            </div>
+          )}
           {symbols.length === 0 ? null : stale ? (
             <span className="pill stale">⚠ Data stale{lastFreshAt ? ` · last good update ${formatTime(new Date(lastFreshAt).toISOString())}` : ""}</span>
           ) : lastFreshAt ? (

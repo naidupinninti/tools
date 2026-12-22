@@ -1,10 +1,21 @@
-/** localStorage persistence (single-user, local). Versioned keys allow future migrations. */
+/**
+ * localStorage persistence. Versioned keys allow future migrations.
+ * With accounts, each signed-in user gets their own keys, so two people
+ * sharing a device never see each other's watchlist or alerts.
+ */
 import type { AlertEvent, WatchItem } from "./types";
 
+let prefix = "marketWatch.v1.";
+
+/** Call before the app reads anything: null = no accounts (local run). */
+export function setStorageUser(email: string | null) {
+  prefix = email ? `marketWatch.v1.user.${email.toLowerCase()}.` : "marketWatch.v1.";
+}
+
 const KEYS = {
-  watchlist: "marketWatch.v1.watchlist",
-  history: "marketWatch.v1.alertHistory",
-  sound: "marketWatch.v1.sound",
+  watchlist: () => `${prefix}watchlist`,
+  history: () => `${prefix}alertHistory`,
+  sound: () => `${prefix}sound`,
 };
 export const HISTORY_LIMIT = 50;
 
@@ -24,12 +35,12 @@ function write(key: string, value: unknown) {
   }
 }
 
-export const loadWatchlist = () => read<WatchItem[]>(KEYS.watchlist, []);
-export const saveWatchlist = (items: WatchItem[]) => write(KEYS.watchlist, items);
-export const loadHistory = () => read<AlertEvent[]>(KEYS.history, []);
-export const saveHistory = (events: AlertEvent[]) => write(KEYS.history, events.slice(0, HISTORY_LIMIT));
-export const loadSound = () => read<boolean>(KEYS.sound, true);
-export const saveSound = (on: boolean) => write(KEYS.sound, on);
+export const loadWatchlist = () => read<WatchItem[]>(KEYS.watchlist(), []);
+export const saveWatchlist = (items: WatchItem[]) => write(KEYS.watchlist(), items);
+export const loadHistory = () => read<AlertEvent[]>(KEYS.history(), []);
+export const saveHistory = (events: AlertEvent[]) => write(KEYS.history(), events.slice(0, HISTORY_LIMIT));
+export const loadSound = () => read<boolean>(KEYS.sound(), true);
+export const saveSound = (on: boolean) => write(KEYS.sound(), on);
 
 /** Newest first, capped at HISTORY_LIMIT. */
 export function appendHistory(history: AlertEvent[], events: AlertEvent[]): AlertEvent[] {

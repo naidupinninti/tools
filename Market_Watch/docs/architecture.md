@@ -139,24 +139,24 @@ JSON 404; everything else falls back to the web app's `index.html`.
 
 ```mermaid
 flowchart LR
-  B[Browser] -->|Google sign-in| IAP[Identity-Aware Proxy]
-  IAP --> S[Cloud Run service market-watch<br/>web app + API · max 1 instance]
-  SCH[Cloud Scheduler<br/>every minute, Mon–Fri 09:00–15:59 ET] -->|POST /internal/record<br/>OIDC token| IAP
-  SM[Secret Manager<br/>Alpaca keys] -.->|env vars at start| S
+  B[Browser] -->|Sign in with Google<br/>session cookie| S[Cloud Run service market-watch<br/>web app + API · max 1 instance · public URL]
+  SCH[Cloud Scheduler<br/>every minute, Mon–Fri 09:00–15:59 ET] -->|POST /internal/record<br/>OIDC token, checked by the app| S
+  SM[Secret Manager<br/>Alpaca, VAPID, session key, SMTP] -.->|env vars at start| S
+  S -->|access requests, decisions| G[Gmail SMTP]
   S --> Y[(Yahoo Finance)]
   S -.->|outage| A[(Alpaca)]
   S -->|MERGE 1 row per ticker per minute| T[(BigQuery<br/>market_watch.price_ticks)]
-  S <-->|watchlist| W[(BigQuery<br/>market_watch.watchlist)]
+  S <-->|per-user watchlist, alerts, devices; users| W[(BigQuery<br/>market_watch.*)]
 ```
 
 | Resource | Name | Notes |
 |---|---|---|
 | Project / region | `market-watch-fr299` / `us-central1` | Everything lives here. |
-| Cloud Run service | `market-watch` | Runs as `market-watch-runner@…`; `--max-instances 1` (needed for the one-write-per-minute guard); scales to zero. Env: `WATCHLIST_STORE=bigquery`, `RECORDER_ENABLED=1`, `GCP_PROJECT`, `BQ_DATASET`, `BQ_LOCATION`, plus the Alpaca secrets. |
-| Access | Identity-Aware Proxy (IAP) | Google sign-in; only allowed accounts. Needs a custom OAuth client because the project isn't in a Google Workspace organization. |
-| Cloud Scheduler job | `market-watch-every-minute` | `* 9-15 * * 1-5`, America/New_York. Runs as `market-watch-scheduler@…`, with an OIDC token whose audience is the **IAP OAuth client ID** (IAP checks it). |
+| Cloud Run service | `market-watch` | Runs as `market-watch-runner@…`; `--max-instances 1` (needed for the one-write-per-minute guard); scales to zero. Env: `WATCHLIST_STORE=bigquery`, `RECORDER_ENABLED=1`, `GCP_PROJECT`, `BQ_DATASET`, `BQ_LOCATION`, `AUTH_MODE=google`, `GOOGLE_CLIENT_ID`, `ADMIN_EMAILS`, `SMTP_USERNAME`, `SCHEDULER_AUDIENCE`, `SCHEDULER_SA_EMAIL`, `PUBLIC_BASE_URL`, plus the secrets. |
+| Access | In-app Google sign-in | Public URL (`--allow-unauthenticated`, IAP off). The app verifies the Google ID token, keeps a signed HTTP-only session cookie, and lets in only admins (`ADMIN_EMAILS`) and approved users. See [How it works §7](how-it-works.md#7-security-model). |
+| Cloud Scheduler job | `market-watch-every-minute` | `* 9-15 * * 1-5`, America/New_York. Runs as `market-watch-scheduler@…`, with an OIDC token whose audience is the **service URL**; the app checks the token and the service account. |
 | BigQuery dataset | `market_watch` | `price_ticks` (day-partitioned on `minute_ts`, clustered by `symbol`, kept forever), view `price_ticks_clean` (one row per symbol and minute), `watchlist`. |
-| Secret Manager | `alpaca-api-key-id`, `alpaca-api-secret-key` | Read by the runner service account only. |
+| Secret Manager | `alpaca-api-key-id`, `alpaca-api-secret-key`, `vapid-*`, `market-watch-session-secret`, `market-watch-smtp-password` | Read by the runner service account only. |
 | Artifact Registry | `market-watch` | Container images built by Cloud Build. |
 | Budget | "Market Watch budget" | $5/month alert on the billing account (alerts only, doesn't stop spending). |
 
@@ -180,10 +180,20 @@ are in [infra/schema/](../infra/schema/).
 | `source` | STRING | `yahoo` or `alpaca`; null for rows before 2026-12-22. |
 | `recorded_at` | TIMESTAMP | Write time. |
 
-`watchlist`: `symbol`, `name`, `position`, `updated_at`; replaced as a whole on
-every `PUT /api/watchlist`.
+**Per-user tables.** `watchlist`, `alerts`, `alert_events` and
+`push_subscriptions` have a `user_id` column: the owner's lower-case Google
+account. Every read and write is filtered by it; rows without one (from before
+accounts, until `setup.sh` assigns them with `OWNER_EMAIL`) are ignored.
 
-`alerts`: one row per ticker with alerts: `symbol`, `side`, `stop_level`,
+`users`: one row per person who asked for access: `email`, `name`, `reason`,
+`status` (`pending`, `approved`, `rejected`, `revoked`), `requested_at`,
+`decided_at`, `decided_by`. Admins (`ADMIN_EMAILS`) need no row.
+
+`watchlist`: `user_id`, `symbol`, `name`, `position`, `updated_at`; a user's list
+is replaced as a whole on every `PUT /api/watchlist`. The recorder records the
+union of every approved user's tickers (at most `MAX_RECORDED_SYMBOLS`).
+
+`alerts`: one row per user and ticker with alerts: `symbol`, `side`, `stop_level`,
 `stop_state`, `target_level`, `target_state`, `updated_at`. Rows for tickers
 removed from the watchlist are deleted.
 

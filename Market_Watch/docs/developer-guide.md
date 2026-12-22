@@ -118,30 +118,30 @@ Prerequisites: `gcloud` and `bq` installed and signed in with an account that ow
 the project.
 
 ```bash
-# One-time, safe to re-run (APIs, dataset/tables/view, repo, service accounts, IAM)
-PROJECT_ID=market-watch-fr299 infra/setup.sh
+# One-time, safe to re-run (APIs, dataset/tables/view, secrets, repo, service accounts, IAM).
+# OWNER_EMAIL assigns data from before accounts; SMTP_PASSWORD_FROM copies an
+# existing Gmail App Password secret (e.g. DocMind's).
+PROJECT_ID=market-watch-fr299 OWNER_EMAIL=you@gmail.com \
+  SMTP_PASSWORD_FROM=<project>/<secret> infra/setup.sh
 
-# Build and deploy (always pass the IAP settings; see warning below)
-PROJECT_ID=market-watch-fr299 ALLOWED_USER=you@gmail.com \
-  ACCESS_MODE=iap IAP_CLIENT_ID=<IAP OAuth client ID> infra/deploy.sh
+# Build and deploy
+PROJECT_ID=market-watch-fr299 ADMIN_EMAILS=you@gmail.com \
+  GOOGLE_CLIENT_ID=<OAuth web client ID> SMTP_USERNAME=you@gmail.com infra/deploy.sh
 ```
 
 - `SKIP_BUILD=1 TAG=<existing tag>` redeploys an existing image (fast rollback).
-- **Always pass `ACCESS_MODE=iap` and `IAP_CLIENT_ID`.** Without them the script
-  switches the service back to private mode: the browser link stops working
-  (only `gcloud run services proxy` gets in) until you redeploy with them.
-  Recording keeps working, because the script sets the scheduler up for whichever
-  mode it deploys.
-- The first-time IAP setup (OAuth consent screen, client, attaching it to IAP) is
-  manual; see the README section
-  [Plain browser link with Google sign-in (IAP)](../README.md#plain-browser-link-with-google-sign-in-iap).
+- **Always pass `ADMIN_EMAILS`, `GOOGLE_CLIENT_ID` and `SMTP_USERNAME`**: the
+  script sets the service's settings from them on every deploy.
+- The OAuth client and consent-screen setup is manual and done once; see the
+  README section [Accounts](../README.md#accounts-sign-in-and-approval).
 - Alpaca keys: create the two secrets once (README,
   [Backup data source](../README.md#backup-data-source-alpaca)); `deploy.sh`
   picks them up automatically.
 - Work on a branch and open a pull request; don't push to `main` directly.
 
-After every deploy, check (commands below): the startup log line, an anonymous
-request gets **302** (IAP still on), and a manual scheduler run returns **200**.
+After every deploy, check (commands below): the startup log line says
+`sign-in: google`, an anonymous API call gets **401**, and a manual scheduler run
+returns **200**.
 
 ## Debugging runbook
 
@@ -163,10 +163,10 @@ gcloud run services describe market-watch --project $P --region $R \
 gcloud logging read 'resource.type="cloud_run_revision" AND textPayload:"Market Watch API"' \
   --project $P --freshness 1d --limit 3 --format 'value(timestamp, textPayload)'
 
-# IAP still protecting the app? Expect 302 (redirect to Google sign-in)
-curl -s -o /dev/null -w '%{http_code}\n' "$URL/"
+# Sign-in protecting the API? Expect 401 without a session
+curl -s -o /dev/null -w '%{http_code}\n' "$URL/api/watchlist"
 
-# Scheduler token audience: must be the IAP OAuth client ID in IAP mode
+# Scheduler token audience: must be the service URL
 gcloud scheduler jobs describe market-watch-every-minute --location $R --project $P \
   --format 'value(httpTarget.oidcToken.audience)'
 
@@ -211,9 +211,11 @@ Always query the `price_ticks_clean` view, not the raw table.
 
 | Symptom | Likely cause | Check / fix |
 |---|---|---|
-| Recording stopped; scheduler runs show 401/403 | The scheduler's token audience doesn't match how the service is protected (e.g. IAP switched on in the Console after a private-mode deploy, or an old `deploy.sh`). In IAP mode the audience must be the IAP OAuth client ID. | Audience check above; redeploy with `ACCESS_MODE=iap IAP_CLIENT_ID=…`, which re-creates the scheduler correctly. |
-| Browser link shows "Forbidden" after a deploy | Deployed without the IAP settings, so the service is back in private mode | Redeploy with `ACCESS_MODE=iap IAP_CLIENT_ID=…`. |
-| Service URL shows "Empty Google Account OAuth client ID(s)/secret(s)" | IAP on, but no OAuth client attached | Security → Identity-Aware Proxy → `market-watch` → settings → custom OAuth client. |
+| Recording stopped; scheduler runs show 403 | The app didn't accept the scheduler's token: audience isn't the service URL, or `SCHEDULER_AUDIENCE` / `SCHEDULER_SA_EMAIL` aren't set (startup warns) | Audience check above; redeploy with `deploy.sh`, which sets both and re-creates the scheduler. |
+| "Sign in with Google" shows an error or no button | The service URL isn't an authorized JavaScript origin on the OAuth client, or `GOOGLE_CLIENT_ID` is wrong | Add the origin in Google Auth Platform → Clients; compare the client ID. |
+| Sign-in works for you but not for a friend ("access blocked" from Google) | Consent screen still in *Testing* | Google Auth Platform → Audience → **Publish app**. |
+| Home Screen app sign-in returns to "couldn't be verified" | `<service URL>/auth/google/callback` isn't an authorized redirect URI | Add it on the OAuth client. |
+| No access-request emails | `SMTP_USERNAME` not passed to deploy, or `market-watch-smtp-password` empty (the admin page shows a warning) | Logs: `email skipped` or `email failed`; re-run `setup.sh` with `SMTP_PASSWORD_FROM`, redeploy with `SMTP_USERNAME`. A wrong App Password logs `email failed`. |
 | Recorder logs `market_closed` during market hours | Every quote's market state isn't `open` (provider reports otherwise, or a holiday) | Compare with the quote's `marketState` in the app; check the exchange calendar. |
 | Recorder logs `empty_watchlist` | The cloud watchlist is empty | Open the cloud app with your watchlist (it pushes on change), or query `watchlist`. |
 | `record failed` with Yahoo errors, gaps in data | Yahoo rate-limiting Cloud IPs, or an outage, with no backup | Check the startup line says `backup: alpaca`; check the Alpaca secrets exist. |

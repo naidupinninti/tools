@@ -9,8 +9,21 @@ This page is for people **using** Market Watch. No technical knowledge is needed
 ## 1. Opening the app
 
 **Cloud version (recommended).** Open the Market Watch link you were given (a
-`…run.app` address) and sign in with your Google account. Only accounts the owner
-has allowed can get in; anyone else sees a Google sign-in or "access denied" page.
+`…run.app` address) and click **Sign in with Google**.
+
+- **First time?** You'll see a short **Request access** form: enter your name and
+  why you'd like access. The owner gets an email, and you get one when your
+  request is approved. Then open the link again and sign in.
+- **Waiting** or **declined**: the page says so. Use *Use a different account* to
+  try another Google account.
+- **Sign out** is at the top right. Signing out also turns off alerts on that
+  device, so whoever uses it next doesn't get your notifications.
+
+Everyone has their **own** watchlist, alerts and alert history; nobody else sees
+yours. The owner can remove access at any time.
+
+**Owner only:** **Access requests** (top right, or `/admin`) lists who asked for
+access, with **Approve** / **Reject**, and **Remove access** for approved people.
 
 **On your own computer.** If someone set it up for you, start it with
 `npm run dev` in the `Market_Watch` folder and open http://localhost:5173. See
@@ -180,15 +193,21 @@ hide it.
 - Your **watchlist, alerts, alert history and sound setting** are stored in this
   browser only. They don't follow you to another browser or device, and they're
   lost if you clear the site's data.
-- In the cloud version, the **watchlist** (symbols and names) is also saved to
-  the cloud, so the per-minute recorder knows which tickers to record. Opening
+- In the cloud version, the browser keeps a separate copy for each signed-in
+  account, so people sharing a device don't see each other's lists.
+- In the cloud version, your **watchlist** (symbols and names) is also saved to
+  the cloud under your account, so the per-minute recorder knows which tickers
+  to record. Recorded price history is shared by everyone. Opening
   the cloud app in a new, empty browser loads that saved watchlist.
 - In the cloud version, your **alerts and alert history** are stored on the
   server too, so every browser and your iPhone show the same levels and states.
   The first time you open the updated cloud app, alerts saved in that browser
   are uploaded (only if the server has none yet).
 - For each device with alerts turned on, the server keeps the **push address**
-  that the browser or Apple gives it. Turning alerts off deletes it.
+  that the browser or Apple gives it, linked to your account. Turning alerts off,
+  or signing out, deletes it.
+- The owner can see your name, email and the reason you gave when you asked for
+  access.
 
 ## 10. On iPhone: Home Screen app and phone alerts
 

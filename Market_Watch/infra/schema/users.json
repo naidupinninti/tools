@@ -1,0 +1,9 @@
+[
+  { "name": "email", "type": "STRING", "mode": "REQUIRED", "description": "Google account, lower-case; one row per person who asked for access" },
+  { "name": "name", "type": "STRING", "mode": "REQUIRED" },
+  { "name": "reason", "type": "STRING", "mode": "REQUIRED", "description": "Why they asked for access" },
+  { "name": "status", "type": "STRING", "mode": "REQUIRED", "description": "pending|approved|rejected|revoked" },
+  { "name": "requested_at", "type": "TIMESTAMP", "mode": "REQUIRED" },
+  { "name": "decided_at", "type": "TIMESTAMP", "mode": "NULLABLE" },
+  { "name": "decided_by", "type": "STRING", "mode": "NULLABLE", "description": "Admin who made the last decision" }
+]

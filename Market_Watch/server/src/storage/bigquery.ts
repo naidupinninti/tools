@@ -1,6 +1,6 @@
 /**
  * BigQuery-backed stores. Tables are created by infra/setup.sh:
- *   <dataset>.watchlist    (symbol, name, position, updated_at)
+ *   <dataset>.watchlist    (user_id, symbol, name, position, updated_at), one list per user
  *   <dataset>.price_ticks  partitioned by DAY(minute_ts), clustered by symbol,
  *                          no expiration, unique per (symbol, minute_ts) via MERGE.
  * All writes use DML (not streaming inserts) so rows are immediately
@@ -27,28 +27,47 @@ export interface BigQueryTarget {
 export const table = (t: BigQueryTarget, name: string) => `\`${t.projectId}.${t.dataset}.${name}\``;
 
 export class BigQueryWatchlistStore implements WatchlistStore {
+  // Watchlist writes run one at a time: two users saving at once would be two
+  // transactions on one table, and BigQuery aborts one of them.
+  private writes: Promise<unknown> = Promise.resolve();
+
   constructor(private readonly bq: BigQueryLike, private readonly target: BigQueryTarget) {}
 
-  async list(): Promise<WatchlistEntry[]> {
+  async list(userId: string): Promise<WatchlistEntry[]> {
     const [rows] = await this.bq.query({
-      query: `SELECT symbol, name FROM ${table(this.target, "watchlist")} ORDER BY position`,
+      query: `SELECT symbol, name FROM ${table(this.target, "watchlist")} WHERE user_id = @user_id ORDER BY position`,
+      params: { user_id: userId },
+      types: { user_id: "STRING" },
       location: this.target.location,
     });
     return (rows as { symbol: string; name: string | null }[]).map((r) => ({ symbol: r.symbol, name: r.name ?? null }));
   }
 
-  async replace(entries: WatchlistEntry[]): Promise<void> {
+  replace(userId: string, entries: WatchlistEntry[]): Promise<void> {
     const t = table(this.target, "watchlist");
-    await this.bq.query({
-      query: `BEGIN TRANSACTION;
-DELETE FROM ${t} WHERE TRUE;
-INSERT INTO ${t} (symbol, name, position, updated_at)
-  SELECT e.symbol, e.name, e.position, CURRENT_TIMESTAMP() FROM UNNEST(@entries) AS e;
+    const write = async () => {
+      await this.bq.query({
+        query: `BEGIN TRANSACTION;
+DELETE FROM ${t} WHERE user_id = @user_id;
+INSERT INTO ${t} (user_id, symbol, name, position, updated_at)
+  SELECT @user_id, e.symbol, e.name, e.position, CURRENT_TIMESTAMP() FROM UNNEST(@entries) AS e;
 COMMIT TRANSACTION;`,
-      params: { entries: entries.map((e, position) => ({ symbol: e.symbol, name: e.name, position })) },
-      types: { entries: [{ symbol: "STRING", name: "STRING", position: "INT64" }] },
+        params: { user_id: userId, entries: entries.map((e, position) => ({ symbol: e.symbol, name: e.name, position })) },
+        types: { user_id: "STRING", entries: [{ symbol: "STRING", name: "STRING", position: "INT64" }] },
+        location: this.target.location,
+      });
+    };
+    const p = this.writes.then(write, write);
+    this.writes = p.catch(() => undefined);
+    return p;
+  }
+
+  async listAll(): Promise<{ userId: string; symbol: string }[]> {
+    const [rows] = await this.bq.query({
+      query: `SELECT DISTINCT user_id, symbol FROM ${table(this.target, "watchlist")} WHERE user_id IS NOT NULL`,
       location: this.target.location,
     });
+    return (rows as { user_id: string; symbol: string }[]).map((r) => ({ userId: r.user_id, symbol: r.symbol }));
   }
 }
 

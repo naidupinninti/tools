@@ -2,6 +2,18 @@ import type { AlertEvent, Level, LevelKind, QuotesResponse, Side, SymbolValidati
 
 export class ApiError extends Error {}
 
+/**
+ * Fired when the server says the session ended or access was removed, so the
+ * app can go back to the sign-in / access screen.
+ */
+export const ACCESS_LOST_EVENT = "marketwatch:access-lost";
+function checkAccess(status: number, body: unknown) {
+  const code = (body as { code?: string } | null)?.code;
+  if ((status === 401 && code === "signed_out") || (status === 403 && code === "not_approved")) {
+    window.dispatchEvent(new Event(ACCESS_LOST_EVENT));
+  }
+}
+
 async function getJson<T>(url: string, timeoutMs: number): Promise<T> {
   let res: Response;
   try {
@@ -16,6 +28,7 @@ async function getJson<T>(url: string, timeoutMs: number): Promise<T> {
     /* non-JSON error page */
   }
   if (!res.ok) {
+    checkAccess(res.status, body);
     const msg = (body as { error?: string } | null)?.error ?? `Server error ${res.status}`;
     throw new ApiError(msg);
   }
@@ -49,6 +62,7 @@ export async function putServerWatchlist(items: { symbol: string; name: string |
   }
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { error?: string } | null;
+    checkAccess(res.status, body);
     throw new ApiError(body?.error ?? `Watchlist sync failed (${res.status})`);
   }
 }
@@ -68,7 +82,10 @@ async function sendJson<T>(method: string, url: string, body: unknown, what: str
     throw new ApiError(`Can't reach the server to ${what}`);
   }
   const json = (await res.json().catch(() => null)) as (T & { error?: string }) | null;
-  if (!res.ok) throw new ApiError(json?.error ?? `Couldn't ${what} (${res.status})`);
+  if (!res.ok) {
+    checkAccess(res.status, json);
+    throw new ApiError(json?.error ?? `Couldn't ${what} (${res.status})`);
+  }
   return json as T;
 }
 
@@ -110,3 +127,37 @@ export const postPushStatus = (endpoint: string) =>
   sendJson<{ subscribed: boolean }>("POST", "/api/push/status", { endpoint }, "check alerts");
 export const postPushTest = (endpoint: string) =>
   sendJson<{ sent: number; removed: number; failed: number }>("POST", "/api/push/test", { endpoint }, "send a test");
+
+// ---- accounts: Google sign-in and admin approval ----
+
+/** `signed_out`, then `new` (never asked) → `pending` → `approved` | `rejected`; `approved` → `revoked`. */
+export type AccessStatus = "signed_out" | "new" | "pending" | "approved" | "rejected" | "revoked";
+
+export interface Me {
+  /** `off`: local run without accounts. */
+  authMode: "google" | "off";
+  googleClientId?: string;
+  status: AccessStatus;
+  user: { email: string; name: string; isAdmin: boolean } | null;
+}
+
+export const getMe = () => getJson<Me>("/api/me", 10_000);
+export const postGoogleCredential = (credential: string) => sendJson<Me>("POST", "/api/auth/google", { credential }, "sign in");
+export const postSignOut = () => sendJson<{ ok: true }>("POST", "/api/auth/logout", undefined, "sign out");
+export const postAccessRequest = (name: string, reason: string) =>
+  sendJson<{ status: AccessStatus }>("POST", "/api/access-request", { name, reason }, "send your request");
+
+export interface AdminUser {
+  email: string;
+  name: string;
+  reason: string;
+  status: "pending" | "approved" | "rejected" | "revoked";
+  requestedAt: string;
+  decidedAt: string | null;
+  decidedBy: string | null;
+}
+export type Decision = "approved" | "rejected" | "revoked";
+
+export const getAdminUsers = () => getJson<{ users: AdminUser[]; admins: string[]; emailConfigured: boolean }>("/api/admin/users", 10_000);
+export const postDecision = (email: string, decision: Decision) =>
+  sendJson<{ user: AdminUser; emailed: boolean }>("POST", "/api/admin/users/decision", { email, decision }, "save the decision");

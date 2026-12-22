@@ -14,3 +14,5 @@ SCHEDULE_TZ="${SCHEDULE_TZ:-America/New_York}"
 RUNNER_SA="market-watch-runner@${PROJECT_ID}.iam.gserviceaccount.com"
 SCHEDULER_SA="market-watch-scheduler@${PROJECT_ID}.iam.gserviceaccount.com"
 IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/market-watch"
+SESSION_SECRET_NAME="${SESSION_SECRET_NAME:-market-watch-session-secret}"  # signs the sign-in cookie
+SMTP_SECRET="${SMTP_SECRET:-market-watch-smtp-password}"                    # Gmail App Password for emails
