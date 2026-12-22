@@ -54,6 +54,17 @@ export interface SendSummary {
   failed: number;
 }
 
+/** Notification for an admin's devices when someone asks for access; opens the admin page. */
+export function accessRequestPayload(r: { name: string; reason: string }): PushPayload {
+  const clip = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
+  return {
+    title: "Market Watch access request",
+    body: `${clip(r.name.replace(/\s+/g, " "), 60)} asked for access: ${clip(r.reason.replace(/\s+/g, " "), 120)}`,
+    tag: "access-request",
+    url: "/admin",
+  };
+}
+
 const TTL_SECONDS = 3600; // an alert older than an hour isn't worth delivering
 
 /** Throws a message for the API when a subscription body is malformed. */

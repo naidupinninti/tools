@@ -100,6 +100,13 @@ export class UserRegistry {
     return out;
   }
 
+  /** How many requests are waiting for a decision. */
+  async pendingCount(): Promise<number> {
+    let n = 0;
+    for (const u of (await this.all()).values()) if (u.status === "pending") n++;
+    return n;
+  }
+
   /** Pending first, then newest request first. */
   async list(): Promise<UserRecord[]> {
     const order: Record<UserStatus, number> = { pending: 0, approved: 1, revoked: 2, rejected: 3 };

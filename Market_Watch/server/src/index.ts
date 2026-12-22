@@ -11,7 +11,7 @@ import { FailoverProvider } from "./providers/failover.js";
 import { createGuardedRecorder, recordedSymbols } from "./recorder.js";
 import { HistoryService } from "./history/historyService.js";
 import { AlertService } from "./alerts/alertService.js";
-import { PushService } from "./push/pushService.js";
+import { accessRequestPayload, PushService } from "./push/pushService.js";
 import { MemoryUserStore, UserRegistry } from "./auth/users.js";
 import { createGoogleVerifier, createSchedulerVerifier } from "./auth/google.js";
 import type { AuthOptions } from "./auth/routes.js";
@@ -100,6 +100,14 @@ function createAuth(): AuthOptions {
     verifyGoogle: createGoogleVerifier(googleClientId),
     verifyScheduler: audience && schedulerSa ? createSchedulerVerifier(audience, schedulerSa) : async () => false,
     publicBaseUrl: process.env.PUBLIC_BASE_URL?.trim() || undefined,
+    // Also tell the admins on their phones/desktops (devices with alerts turned on).
+    onAccessRequest: push
+      ? async (record) => {
+          const payload = accessRequestPayload(record);
+          const sent = await Promise.all(admins.map((userId) => push.send(payload, { userId })));
+          console.log(JSON.stringify({ severity: "INFO", message: "access request push", sent: sent.reduce((n, s) => n + s.sent, 0) }));
+        }
+      : undefined,
   };
 }
 

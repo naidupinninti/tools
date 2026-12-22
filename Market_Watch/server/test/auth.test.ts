@@ -75,6 +75,15 @@ describe("UserRegistry", () => {
     await expect(registry.request("ann@example.com", "Ann", "please")).rejects.toMatchObject({ status: 409 });
   });
 
+  it("counts the requests waiting for a decision", async () => {
+    const { registry } = setup();
+    expect(await registry.pendingCount()).toBe(0);
+    await registry.request("a@example.com", "A", "x");
+    await registry.request("b@example.com", "B", "x");
+    await registry.decide("a@example.com", "approved", "owner@example.com");
+    expect(await registry.pendingCount()).toBe(1);
+  });
+
   it("caps unanswered requests", async () => {
     const { registry } = setup();
     for (let i = 0; i < MAX_PENDING; i++) await registry.request(`u${i}@example.com`, "U", "x");

@@ -16,7 +16,7 @@ const ACTIONS: Record<AdminUser["status"], { decision: Decision; label: string; 
 };
 
 /** /admin: approve or reject access requests, and remove access later. */
-export function AdminPage({ me }: { me: Me }) {
+export function AdminPage({ me, onChanged }: { me: Me; onChanged?: () => void }) {
   const [users, setUsers] = useState<AdminUser[] | null>(null);
   const [admins, setAdmins] = useState<string[]>([]);
   const [emailOn, setEmailOn] = useState(true);
@@ -35,7 +35,8 @@ export function AdminPage({ me }: { me: Me }) {
       setError(e instanceof ApiError ? e.message : "Couldn't load the user list.");
     }
   }, []);
-  useEffect(() => void load(), [load]);
+  // Reload when the waiting count changes (Root re-checks it every minute).
+  useEffect(() => void load(), [load, me.pendingRequests]);
 
   const decide = async (u: AdminUser, decision: Decision) => {
     if (decision === "revoked" && !confirm(`Remove ${u.email}'s access? Their alerts stop until you restore it.`)) return;
@@ -44,6 +45,7 @@ export function AdminPage({ me }: { me: Me }) {
     try {
       const r = await postDecision(u.email, decision);
       setUsers((list) => list?.map((x) => (x.email === u.email ? r.user : x)) ?? null);
+      onChanged?.(); // refresh the waiting count in the tab title
       const what = decision === "approved" ? "approved" : decision === "rejected" ? "rejected" : "removed";
       setNotice(
         `${u.email}: ${what}.` +

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { parseSubscription, PushService, type StoredSubscription, type SubscriptionStore } from "../src/push/pushService.js";
+import { accessRequestPayload, parseSubscription, PushService, type StoredSubscription, type SubscriptionStore } from "../src/push/pushService.js";
 import type { AlertEvent } from "../src/alerts/types.js";
 
 const KEYS = { p256dh: "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM", auth: "tBHItJI5svbpez7KI4CCXg" };
@@ -14,6 +14,16 @@ class MemorySubs implements SubscriptionStore {
   async save(s: StoredSubscription) { this.subs.set(s.endpoint, s); }
   async delete(e: string) { this.subs.delete(e); }
 }
+
+describe("accessRequestPayload", () => {
+  it("opens the admin page, with the name and a short reason on one line", () => {
+    const p = accessRequestPayload({ name: "Ann\nLee", reason: "x".repeat(300) });
+    expect(p).toMatchObject({ title: "Market Watch access request", tag: "access-request", url: "/admin" });
+    expect(p.body.startsWith("Ann Lee asked for access: xxx")).toBe(true);
+    expect(p.body.length).toBeLessThan(220);
+    expect(p.body.endsWith("…")).toBe(true);
+  });
+});
 
 describe("parseSubscription", () => {
   it("accepts a browser PushSubscription JSON", () => {

@@ -43,11 +43,16 @@ import { Toasts } from "./components/Toasts";
 import { PushSettings } from "./components/PushSettings";
 import { signOutHere } from "./lib/account";
 
+/** Screen-reader text for the Access requests link. */
+export function requestsLabel(pending: number): string {
+  return pending === 0 ? "Access requests" : `Access requests, ${pending} waiting`;
+}
+
 const REFRESH_MS = Math.max(1000, Number(import.meta.env.VITE_REFRESH_INTERVAL_MS) || 15_000);
 const MAX_TOASTS = 5;
 
 /** `account`: the signed-in user, or null when the server has no accounts (local run). */
-export function App({ account = null }: { account?: { email: string; isAdmin: boolean } | null }) {
+export function App({ account = null }: { account?: { email: string; isAdmin: boolean; pendingRequests?: number } | null }) {
   // Watchlist lives in a ref as well as state so alert evaluation always sees
   // the latest armed/triggered flags synchronously (no double-fires).
   const [watchlist, setWatchlistState] = useState<WatchItem[]>(loadWatchlist);
@@ -333,7 +338,10 @@ export function App({ account = null }: { account?: { email: string; isAdmin: bo
               {account.isAdmin && (
                 <>
                   {" · "}
-                  <a href="/admin">Access requests</a>
+                  <a href="/admin" aria-label={requestsLabel(account.pendingRequests ?? 0)}>
+                    Access requests
+                    {(account.pendingRequests ?? 0) > 0 && <span className="count-badge" aria-hidden="true">{account.pendingRequests}</span>}
+                  </a>
                 </>
               )}
               {" · "}
