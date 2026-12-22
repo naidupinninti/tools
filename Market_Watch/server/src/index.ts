@@ -6,6 +6,7 @@ import { loadConfig } from "./config.js";
 import { QuoteService } from "./quoteService.js";
 import type { MarketDataProvider } from "./providers/types.js";
 import { YahooProvider } from "./providers/yahoo.js";
+import { createGuardedRecorder } from "./recorder.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const rootEnv = path.resolve(here, "../../.env");
@@ -23,14 +24,24 @@ function createProvider(name: string): MarketDataProvider {
 }
 
 const provider = createProvider(config.provider);
+// WATCHLIST_STORE=bigquery syncs the watchlist to BigQuery; RECORDER_ENABLED=1
+// also exposes POST /internal/record for Cloud Scheduler (1 tick per minute).
+const stores = process.env.WATCHLIST_STORE === "bigquery" ? (await import("./gcp.js")).createBigQueryStores() : undefined;
+const watchlistStore = stores?.watchlist;
+const recorder =
+  stores && process.env.RECORDER_ENABLED === "1"
+    ? createGuardedRecorder({ watchlist: stores.watchlist, ticks: stores.ticks, provider })
+    : undefined;
 const service = new QuoteService(provider, config);
 const app = createApp({
   service,
   providerName: provider.name,
   maxSymbols: config.maxSymbols,
   staticDir: path.resolve(here, "../../web/dist"),
+  watchlistStore,
+  recorder,
 });
 
 app.listen(config.port, () => {
-  console.log(`Market Watch API on http://localhost:${config.port} (provider: ${provider.name})`);
+  console.log(`Market Watch API on http://localhost:${config.port} (provider: ${provider.name}, watchlist sync: ${watchlistStore ? "bigquery" : "off"}, recorder: ${recorder ? "on" : "off"})`);
 });

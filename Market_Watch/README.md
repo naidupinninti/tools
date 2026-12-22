@@ -47,6 +47,7 @@ flowchart LR
 Market_Watch/
 ├── .env.example          # all settings, documented
 ├── Dockerfile            # single container: API + built frontend
+├── infra/                # GCP: setup.sh, deploy.sh, teardown.sh, BigQuery schemas
 ├── package.json          # npm workspaces; root scripts (dev/build/start/test)
 ├── tsconfig.base.json
 ├── vitest.config.ts      # one test runner for server + web
@@ -57,6 +58,10 @@ Market_Watch/
 │   │   ├── config.ts             # env var parsing
 │   │   ├── quoteService.ts       # batching, cache, backoff, validation
 │   │   ├── symbols.ts            # symbol parsing & format rules
+│   │   ├── recorder.ts           # 1-tick-per-minute recorder (+ guard)
+│   │   ├── recorder-main.ts      # run one recording pass manually
+│   │   ├── gcp.ts                # BigQuery wiring from env vars
+│   │   ├── storage/              # WatchlistStore / TickStore + BigQuery implementation
 │   │   └── providers/
 │   │       ├── types.ts          # MarketDataProvider interface, Quote, ProviderError
 │   │       └── yahoo.ts          # Yahoo adapter (all Yahoo assumptions live here)
@@ -125,13 +130,110 @@ screen readers announce it too.
 
 ## Tests
 
-`npm test` runs 72 tests covering:
+`npm test` runs 92 tests covering:
 
 - **Trigger logic** (`web/test/triggers.test.ts`): long/short, stop/target, both sides of each boundary including exact equality, firing only once across repeated polls, disarm/re-arm.
 - **Level validation** (`web/test/levels.test.ts`): ordering errors vs. breach warnings.
 - **Symbol validation** (`server/test/symbols.test.ts`, `server/test/quoteService.test.ts`, `server/test/api.test.ts`): format rules, unknown symbols, provider down → "couldn't validate" instead of "invalid", and the AAPL + MSFT + invalid scenario over HTTP.
 - **Yahoo adapter with mocked responses** (`server/test/yahooAdapter.test.ts`): field mapping, extended-hours prices, missing fields, delisted/no-price symbols, market-state mapping, 429/5xx/network error classification.
 - **Caching and backoff** (`server/test/quoteService.test.ts`): one batched call, TTL, concurrent request collapsing, exponential backoff with a cap, stale data served during outages, recovery.
+- **Cloud recorder** (`server/test/recorder.test.ts`, `server/test/bigquery.test.ts`, `server/test/watchlistApi.test.ts`): minute bucketing, regular-session filtering, retries, one write per minute even with overlapping or retried calls, MERGE keyed on symbol + minute, typed BigQuery parameters, watchlist sync API.
+
+## Cloud deployment (GCP) and 1-minute price history
+
+Deployed to project **`market-watch-fr299`** in **`us-central1`**.
+
+```mermaid
+flowchart LR
+  B[Browser] -->|gcloud run services proxy| S[Cloud Run service<br/>market-watch<br/>web app + API, 1 instance]
+  B -. watchlist changes .-> S
+  S -->|PUT /api/watchlist| WL[(BigQuery<br/>market_watch.watchlist)]
+  SCH[Cloud Scheduler<br/>every minute, Mon–Fri 09:00–15:59 ET] -->|POST /internal/record<br/>OIDC| S
+  S -->|1 batched quote call| Y[(Yahoo Finance)]
+  S -->|MERGE 1 row per ticker per minute| T[(BigQuery<br/>market_watch.price_ticks)]
+```
+
+### What gets stored
+
+`market_watch.price_ticks`: one snapshot per ticker per minute while that
+ticker's market is in its **regular session**. Pre-market, post-market,
+holidays and early closes are skipped automatically, because the recorder checks
+Yahoo's market state for every quote.
+
+| Column | Type | Notes |
+|---|---|---|
+| `symbol` | STRING | Unique together with `minute_ts` |
+| `minute_ts` | TIMESTAMP | Start of the UTC minute |
+| `price` | FLOAT64 | Last trade price at snapshot time |
+| `change`, `change_pct` | FLOAT64 | vs. previous close |
+| `day_high`, `day_low` | FLOAT64 | |
+| `volume` | INT64 | Cumulative session volume |
+| `market_state` | STRING | Always `open` for recorded rows |
+| `price_time` | TIMESTAMP | Yahoo's timestamp of the trade behind `price` |
+| `currency` | STRING | |
+| `recorded_at` | TIMESTAMP | When the row was written |
+
+- The table is partitioned by day on `minute_ts` and clustered by `symbol`, so queries over a date range for a few tickers read very little data.
+- **Data is kept forever** (no partition expiration).
+- `market_watch.price_ticks_clean` is a view that always returns at most one row per `(symbol, minute_ts)`. **Query the view.** Writes are already de-duplicated, but the view is a safety net for the brief moment during a redeploy when two app instances could overlap.
+- `market_watch.watchlist` holds the tickers to record. The app writes it whenever you add, remove or reorder tickers. Stop/target alerts stay in your browser and aren't sent to the cloud.
+
+Example query: one ticker's prices for today.
+
+```sql
+SELECT minute_ts, price, volume
+FROM `market-watch-fr299.market_watch.price_ticks_clean`
+WHERE symbol = 'AAPL' AND DATE(minute_ts) = CURRENT_DATE()
+ORDER BY minute_ts;
+```
+
+### Opening the deployed app
+
+The app is **private**: only `naidupinninti@gmail.com` may call it, and anonymous requests get HTTP 403.
+
+```bash
+gcloud run services proxy market-watch --project market-watch-fr299 --region us-central1 --port 8080
+# then open http://localhost:8080
+```
+
+The cloud app lives at a different address from your local one, so it starts
+with an empty browser watchlist and loads the list stored in BigQuery. After
+that, the browser's list is the source of truth and is pushed to BigQuery on
+every change.
+
+> **Want a plain browser URL with Google sign-in instead?** Identity-Aware Proxy
+> needs a one-time manual step for projects that aren't in a Google Workspace
+> organization. In the Cloud Console, go to **Google Auth Platform**, create an
+> **External** consent screen with yourself as a test user, then create an
+> OAuth client of type **Web application**. Then go to **Security → Identity-Aware
+> Proxy**, enable IAP for the `market-watch` service and attach that client.
+> Finally, redeploy with `ACCESS_MODE=iap`.
+
+### Scripts (`infra/`)
+
+| Script | What it does |
+|---|---|
+| `PROJECT_ID=… infra/setup.sh` | One-time and safe to re-run: enables APIs; creates the BigQuery dataset, tables and view, the Artifact Registry repo, and two service accounts. Grants least-privilege access: the runner can edit only the `market_watch` dataset. |
+| `PROJECT_ID=… ALLOWED_USER=you@gmail.com infra/deploy.sh` | Builds with Cloud Build and deploys the Cloud Run service (private, max 1 instance) and the every-minute Cloud Scheduler job. `SKIP_BUILD=1 TAG=…` reuses an existing image. |
+| `PROJECT_ID=… infra/teardown.sh` | Removes the scheduler and service. Data is **kept** unless `DELETE_DATA=yes`. |
+
+Credentials come from the service accounts attached to Cloud Run. No key files exist anywhere.
+
+### Cost (estimate, ~20 tickers)
+
+| Item | Approx. monthly |
+|---|---|
+| Cloud Scheduler (1 job) | Free (3 free jobs per billing account) |
+| Cloud Run (~8,200 short requests/month, scales to zero overnight) | Free tier |
+| BigQuery storage (~2 MB per ticker per year) | Free tier (10 GB) |
+| BigQuery queries (one small MERGE per minute) | Free tier (1 TB/month) |
+| Cloud Build / Artifact Registry | Pennies per deploy; images ~100 MB each |
+
+### Cloud limitations
+
+- **Gaps are possible.** Each snapshot is taken live, so a minute that fails can't be filled in afterwards. Causes include Yahoo rate-limiting Google Cloud IP addresses (more common than from home connections), a Yahoo outage, or a redeploy (expect a missed minute or two). Failures appear in Cloud Logging as `record failed`.
+- **Timing:** Cloud Scheduler fires a few seconds after each minute starts, and a call takes about 2.5 s. `recorded_at` shows the exact time.
+- **Regular session only**, scheduled on US Eastern hours. Tickers on non-US exchanges are recorded only while their own regular session overlaps 09:30–16:00 ET.
 
 ## Known limitations
 

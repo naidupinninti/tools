@@ -27,3 +27,28 @@ export const fetchQuotes = (symbols: string[], timeoutMs = 10_000) =>
 
 export const validateSymbols = async (symbols: string[]) =>
   (await getJson<{ results: SymbolValidation[] }>(`/api/validate?symbols=${encodeURIComponent(symbols.join(","))}`, 15_000)).results;
+
+export interface ServerWatchlist {
+  enabled: boolean;
+  items: { symbol: string; name: string | null }[];
+}
+
+export const getServerWatchlist = () => getJson<ServerWatchlist>("/api/watchlist", 10_000);
+
+export async function putServerWatchlist(items: { symbol: string; name: string | null }[]): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch("/api/watchlist", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items }),
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    throw new ApiError("Can't reach the server to sync the watchlist");
+  }
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new ApiError(body?.error ?? `Watchlist sync failed (${res.status})`);
+  }
+}
