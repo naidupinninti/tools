@@ -41,6 +41,28 @@ bq --project_id="$PROJECT_ID" show "$PROJECT_ID:$DATASET.watchlist" >/dev/null 2
   bq --project_id="$PROJECT_ID" mk --table --description "Tickers the recorder captures" \
     "$PROJECT_ID:$DATASET.watchlist" schema/watchlist.json
 
+for t in alerts alert_events push_subscriptions; do
+  echo "==> Table ${t} (server-side alerts and phone push)"
+  bq --project_id="$PROJECT_ID" show "$PROJECT_ID:$DATASET.$t" >/dev/null 2>&1 ||
+    bq --project_id="$PROJECT_ID" mk --table "$PROJECT_ID:$DATASET.$t" "schema/${t}.json"
+done
+
+echo "==> Web Push keys (VAPID) in Secret Manager"
+# Generated once, piped straight into Secret Manager: never printed or written
+# to disk. Rotating them means every device must turn alerts on again.
+if gcloud secrets describe vapid-private-key --project "$PROJECT_ID" >/dev/null 2>&1; then
+  echo "   already exist"
+else
+  KEYS="$(cd ../server && node --input-type=module -e \
+    "import { generateVAPIDKeys } from 'web-push'; const k = generateVAPIDKeys(); process.stdout.write(k.publicKey + ' ' + k.privateKey);")"
+  printf '%s' "${KEYS%% *}" | gcloud secrets create vapid-public-key --project "$PROJECT_ID" \
+    --replication-policy automatic --data-file=- >/dev/null
+  printf '%s' "${KEYS#* }" | gcloud secrets create vapid-private-key --project "$PROJECT_ID" \
+    --replication-policy automatic --data-file=- >/dev/null
+  unset KEYS
+  echo "   created vapid-public-key and vapid-private-key"
+fi
+
 echo "==> Artifact Registry repo ${REPO}"
 gcloud artifacts repositories describe "$REPO" --location "$REGION" --project "$PROJECT_ID" >/dev/null 2>&1 ||
   gcloud artifacts repositories create "$REPO" --repository-format docker --location "$REGION" --project "$PROJECT_ID"

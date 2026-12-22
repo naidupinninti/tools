@@ -1,6 +1,7 @@
 /** Wires BigQuery stores from environment variables. */
 import { BigQuery } from "@google-cloud/bigquery";
 import { BigQueryHistoryStore, BigQueryTickStore, BigQueryWatchlistStore, type BigQueryLike, type BigQueryTarget } from "./storage/bigquery.js";
+import { BigQueryAlertStore, BigQuerySubscriptionStore } from "./storage/bigqueryAlerts.js";
 
 export function bigQueryTargetFromEnv(): BigQueryTarget {
   const projectId = process.env.GCP_PROJECT || process.env.GOOGLE_CLOUD_PROJECT;
@@ -21,5 +22,7 @@ export function createBigQueryStores() {
     watchlist: new BigQueryWatchlistStore(bq, target),
     ticks: new BigQueryTickStore(bq, target),
     history: new BigQueryHistoryStore(bq, target),
+    alerts: new BigQueryAlertStore(bq, target),
+    subscriptions: new BigQuerySubscriptionStore(bq, target),
   };
 }

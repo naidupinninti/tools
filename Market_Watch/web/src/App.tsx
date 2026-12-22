@@ -1,5 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, fetchQuotes, getServerWatchlist, putServerWatchlist } from "./lib/api";
+import {
+  ApiError,
+  clearServerEvents,
+  fetchQuotes,
+  fireServerAlert,
+  getPushKey,
+  getServerAlerts,
+  getServerWatchlist,
+  importServerAlerts,
+  putServerAlert,
+  putServerWatchlist,
+  setServerAlertState,
+} from "./lib/api";
+import { applyServerItems, takeUnseen, toImportItems } from "./lib/cloudAlerts";
+import { pushSupport, registerServiceWorker } from "./lib/push";
 import { formatTime } from "./lib/format";
 import {
   notificationPermission,
@@ -26,6 +40,7 @@ import { AlertHistory } from "./components/AlertHistory";
 import { QuoteRow } from "./components/QuoteRow";
 import { HistoryPanel } from "./components/HistoryPanel";
 import { Toasts } from "./components/Toasts";
+import { PushSettings } from "./components/PushSettings";
 
 const REFRESH_MS = Math.max(1000, Number(import.meta.env.VITE_REFRESH_INTERVAL_MS) || 15_000);
 const MAX_TOASTS = 5;
@@ -59,14 +74,39 @@ export function App() {
   const [chartSymbol, setChartSymbol] = useState<string | null>(null);
   const chartItem = chartSymbol ? watchlist.find((w) => w.symbol === chartSymbol) : undefined;
 
+  // ---- cloud alerts (server keeps the levels, checks them each minute and
+  // pushes to subscribed devices). Off on a local run without BigQuery.
+  const cloudAlerts = useRef(false);
+  const seenEvents = useRef(new Set<string>());
+  const pushOn = useRef(false); // this device gets push, so skip the page's own OS notification
+  const [pushKey, setPushKey] = useState<string | null>(null);
+  const [alertSyncError, setAlertSyncError] = useState<string | null>(null);
+  // All alert writes go through one queue so the server sees them in order
+  // (e.g. "set target" always lands before "target hit").
+  const writeQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const pendingWrites = useRef(0);
+  const lastLocalChange = useRef(0);
+  const queueWrite = useCallback(<T,>(fn: () => Promise<T>): Promise<T> => {
+    pendingWrites.current++;
+    lastLocalChange.current = Date.now();
+    const p = writeQueue.current.then(fn, fn);
+    writeQueue.current = p.catch(() => undefined).finally(() => {
+      pendingWrites.current--;
+      lastLocalChange.current = Date.now();
+    });
+    return p;
+  }, []);
+
   const fire = useCallback((events: AlertEvent[]) => {
+    if (!events.length) return;
     setToasts((t) => [...events, ...t].slice(0, MAX_TOASTS));
-    const h = appendHistory(historyRef.current, events);
+    const known = new Set(historyRef.current.map((e) => e.id));
+    const h = appendHistory(historyRef.current, events.filter((e) => !known.has(e.id)));
     historyRef.current = h;
     setHistoryState(h);
     saveHistory(h);
-    let osShown = false;
-    for (const e of events) osShown = showBrowserNotification(e) || osShown;
+    let osShown = pushOn.current; // the push itself is the system notification
+    if (!pushOn.current) for (const e of events) osShown = showBrowserNotification(e) || osShown;
     if (!osShown && soundRef.current) playBeep();
     setPerm(notificationPermission());
   }, []);
@@ -75,13 +115,41 @@ export function App() {
     (qmap: Map<string, Quote>) => {
       const prices = new Map([...qmap].map(([s, q]) => [s, q.price] as const));
       const r = evaluateWatchlist(listRef.current, prices);
-      if (r.events.length) {
-        updateList(() => r.items);
-        fire(r.events);
+      if (!r.events.length) return;
+      updateList(() => r.items);
+      if (!cloudAlerts.current) return fire(r.events);
+      // Cloud mode: the server decides who fired first, so the phone and this
+      // page never alert twice for one crossing.
+      for (const e of r.events) {
+        queueWrite(() => fireServerAlert({ symbol: e.symbol, kind: e.kind, level: e.level, price: e.price }))
+          .then((res) => {
+            if (res.fired && res.event) {
+              seenEvents.current.add(res.event.id);
+              fire([res.event]);
+            }
+            // fired:false → already fired elsewhere; it shows up on the next refresh.
+          })
+          .catch(() => fire([e])); // server unreachable: still alert here
       }
     },
-    [fire, updateList],
+    [fire, updateList, queueWrite],
   );
+
+  /** Pulls the server's alert states and events (cloud mode, every refresh). */
+  const refreshAlerts = useCallback(async () => {
+    const startedAt = Date.now();
+    const srv = await getServerAlerts();
+    if (!srv.enabled) return;
+    // Don't overwrite a change the user just made that the server hasn't seen yet.
+    if (pendingWrites.current === 0 && startedAt > lastLocalChange.current) {
+      updateList((l) => applyServerItems(l, srv.items));
+    }
+    fire(takeUnseen(srv.events, seenEvents.current));
+    historyRef.current = srv.events;
+    setHistoryState(srv.events);
+    saveHistory(srv.events);
+    setAlertSyncError(null);
+  }, [fire, updateList]);
 
   const symbols = watchlist.map((w) => w.symbol);
   const pollKey = [...symbols].sort().join(",");
@@ -108,6 +176,28 @@ export function App() {
     };
   }, [updateList]);
 
+  // Cloud alerts start-up: upload this browser's alerts the first time, then mirror the server.
+  useEffect(() => {
+    let cancelled = false;
+    registerServiceWorker()?.catch(() => undefined);
+    getPushKey()
+      .then((k) => !cancelled && setPushKey(k.enabled ? k.publicKey : null))
+      .catch(() => undefined);
+    (async () => {
+      const srv = await getServerAlerts();
+      if (cancelled || !srv.enabled) return;
+      for (const e of srv.events) seenEvents.current.add(e.id); // old alerts: no toasts
+      const local = toImportItems(listRef.current);
+      if (srv.items.length === 0 && local.length > 0) await importServerAlerts(local);
+      if (cancelled) return;
+      cloudAlerts.current = true;
+      await refreshAlerts();
+    })().catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshAlerts]);
+
   const syncKey = symbols.join(",");
   useEffect(() => {
     if (!cloudReady.current || cloud === "off") return;
@@ -133,6 +223,9 @@ export function App() {
         setQuotes(merged);
         setNotFound(new Set(r.notFound));
         if (r.asOf) setLastFreshAt(freshAtClientTime(r.asOf, r.serverTime, Date.now()));
+        if (cloudAlerts.current) {
+          await refreshAlerts().catch(() => setAlertSyncError("⚠ Couldn't reach cloud alerts; alerts shown here may be out of date."));
+        }
         setError(
           r.upstream.ok
             ? null
@@ -177,9 +270,16 @@ export function App() {
 
   const remove = (symbol: string) => updateList((l) => l.filter((w) => w.symbol !== symbol));
 
+  const reportWrite = (p: Promise<unknown>) =>
+    p.then(() => setAlertSyncError(null)).catch((e) =>
+      setAlertSyncError(`⚠ ${e instanceof ApiError ? e.message : "Couldn't save the alert to the cloud"}. Phone alerts may not match this page.`),
+    );
+
   const saveLevels = (symbol: string, side: Side, stop: number | null, target: number | null) => {
-    // First alert setup is a user gesture: the right moment to ask for permission.
-    void requestPermissionIfNeeded().then(setPerm);
+    // First alert setup is a user gesture: the right moment to ask for permission
+    // (unless this device uses push, which has its own "turn on" button).
+    if (!pushAvailable) void requestPermissionIfNeeded().then(setPerm);
+    if (cloudAlerts.current) reportWrite(queueWrite(() => putServerAlert(symbol, side, stop, target)));
     updateList((l) =>
       l.map((w) =>
         w.symbol !== symbol
@@ -197,6 +297,7 @@ export function App() {
 
   const setState = (symbol: string, kind: LevelKind, state: "armed" | "disarmed") => {
     updateList((l) => l.map((w) => (w.symbol === symbol ? setLevelState(w, kind, state) : w)));
+    if (cloudAlerts.current) reportWrite(queueWrite(() => setServerAlertState(symbol, kind, state)));
     if (state === "armed") evaluate(quotesRef.current);
   };
 
@@ -207,6 +308,11 @@ export function App() {
   };
 
   const hasAlerts = watchlist.some((w) => w.stop || w.target);
+  // This device can use push (or is an iPhone that must add the app to the Home Screen first).
+  const pushAvailable = pushKey !== null && pushSupport() !== "unsupported";
+  const onPushChange = useCallback((on: boolean) => {
+    pushOn.current = on;
+  }, []);
 
   return (
     <>
@@ -247,16 +353,18 @@ export function App() {
 
       <main>
         {error && <div className="banner error" role="alert">{error}</div>}
-        {hasAlerts && perm === "denied" && (
+        {alertSyncError && <div className="banner warn" role="status">{alertSyncError}</div>}
+        {pushKey && <PushSettings publicKey={pushKey} onSubscribedChange={onPushChange} />}
+        {hasAlerts && !pushAvailable && perm === "denied" && (
           <div className="banner warn">
             Browser notifications are blocked, so alerts will only show inside this page{sound ? " with a sound" : ""}.
             Allow notifications for this site in your browser settings to get system alerts.
           </div>
         )}
-        {hasAlerts && perm === "unsupported" && (
+        {hasAlerts && !pushAvailable && perm === "unsupported" && (
           <div className="banner warn">This browser doesn't support notifications; alerts will show inside this page only.</div>
         )}
-        {hasAlerts && perm === "default" && (
+        {hasAlerts && !pushAvailable && perm === "default" && (
           <div className="banner info">
             Browser notifications are off.{" "}
             <button type="button" className="link" onClick={() => void requestPermissionIfNeeded().then(setPerm)}>Enable notifications</button>
@@ -326,6 +434,7 @@ export function App() {
         <AlertHistory
           events={history}
           onClear={() => {
+            if (cloudAlerts.current) reportWrite(queueWrite(clearServerEvents));
             historyRef.current = [];
             setHistoryState([]);
             saveHistory([]);
@@ -337,7 +446,10 @@ export function App() {
         Market data is provided by Yahoo Finance through an unofficial interface, with Alpaca (IEX exchange) as an
         automatic backup when Yahoo is unavailable and the server has Alpaca keys. It may be delayed, incomplete or
         unavailable, and is for information only. Market Watch does not place trades and nothing here is investment
-        advice. Alerts only work while this page is open.
+        advice.{" "}
+        {pushKey
+          ? "Alerts are also checked by the server once a minute during regular market hours and sent to devices with alerts turned on."
+          : "Alerts only work while this page is open."}
       </footer>
 
       <Toasts events={toasts} onDismiss={(id) => setToasts((t) => t.filter((e) => e.id !== id))} />

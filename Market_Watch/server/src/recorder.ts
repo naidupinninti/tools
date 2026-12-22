@@ -18,12 +18,17 @@ export interface RecorderDeps {
   retryBaseMs?: number;
   /** Bucket to record into; defaults to the minute in which the run starts. */
   minute?: Date;
+  /**
+   * Called with the regular-session quotes of this run (server-side alerts).
+   * Returns how many alerts fired. Its failure never stops the recording.
+   */
+  onOpenQuotes?: (quotes: Quote[]) => Promise<number>;
 }
 
 export type RecordResult =
   | { status: "empty_watchlist" }
   | { status: "market_closed"; symbols: number }
-  | { status: "recorded"; minute: string; recorded: string[]; skipped: string[]; missing: string[] };
+  | { status: "recorded"; minute: string; recorded: string[]; skipped: string[]; missing: string[]; alertsFired?: number };
 
 export function floorToMinute(d: Date): Date {
   return new Date(Math.floor(d.getTime() / 60_000) * 60_000);
@@ -74,6 +79,17 @@ export async function recordOnce(deps: RecorderDeps): Promise<RecordResult> {
   const open = quotes.filter((q) => q.marketState === "open");
   if (open.length === 0) return { status: "market_closed", symbols: symbols.length };
 
+  // Alerts first: they matter more than a missed row, and use the same quotes.
+  let alertsFired: number | undefined;
+  if (deps.onOpenQuotes) {
+    try {
+      alertsFired = await deps.onOpenQuotes(open);
+    } catch (err) {
+      console.error(JSON.stringify({ severity: "ERROR", message: "alert check failed", error: err instanceof Error ? err.message : String(err) }));
+      alertsFired = 0;
+    }
+  }
+
   const recordedAt = now();
   await deps.ticks.upsert(minute, open.map((q) => toTickRow(q, minute, recordedAt)));
 
@@ -84,6 +100,7 @@ export async function recordOnce(deps: RecorderDeps): Promise<RecordResult> {
     recorded: open.map((q) => q.symbol),
     skipped: quotes.filter((q) => q.marketState !== "open").map((q) => q.symbol),
     missing: symbols.filter((s) => !got.has(s)),
+    ...(alertsFired !== undefined ? { alertsFired } : {}),
   };
 }
 

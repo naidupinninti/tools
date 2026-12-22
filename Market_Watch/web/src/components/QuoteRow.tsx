@@ -75,32 +75,32 @@ export function QuoteRow({ item, quote, status, index, count, onMove, onRemove, 
         </th>
         {status === "ok" && quote ? (
           <>
-            <td className="num price">
+            <td className="num price c-price">
               {formatPrice(quote.price, quote.currency)}
               {flash && <span className="sr-only"> price moved {flash}</span>}
             </td>
-            <td className={`num ${dirClass}`}>
+            <td className={`num c-change ${dirClass}`}>
               <span aria-hidden="true">{arrow} </span>
               <span className="sr-only">{dirText} </span>
               {formatSigned(quote.change)}
             </td>
-            <td className={`num ${dirClass}`}>{formatSigned(quote.changePercent, "%")}</td>
-            <td className="num">{formatPrice(quote.dayHigh)} / {formatPrice(quote.dayLow)}</td>
-            <td className="num">{formatVolume(quote.volume)}</td>
-            <td>
+            <td className={`num c-pct ${dirClass}`}>{formatSigned(quote.changePercent, "%")}</td>
+            <td className="num c-range" data-label="Day high / low">{formatPrice(quote.dayHigh)} / {formatPrice(quote.dayLow)}</td>
+            <td className="num c-vol" data-label="Volume">{formatVolume(quote.volume)}</td>
+            <td className="c-state">
               <span className={`state state-${quote.marketState}`}>{MARKET_STATE_LABEL[quote.marketState]}</span>
               {quote.delayMinutes ? <div className="name">delayed {quote.delayMinutes}m</div> : null}
             </td>
-            <td><time dateTime={quote.priceTime ?? undefined}>{formatTime(quote.priceTime)}</time></td>
+            <td className="c-time" data-label="Last trade"><time dateTime={quote.priceTime ?? undefined}>{formatTime(quote.priceTime)}</time></td>
           </>
         ) : (
-          <td colSpan={7} className="muted">
+          <td colSpan={7} className="muted c-missing">
             {status === "notFound"
               ? "No data: symbol not found by the provider (it may have been delisted)."
               : "Waiting for data…"}
           </td>
         )}
-        <td>
+        <td className="c-alerts">
           <LevelBadge kind="stop" item={item} onSetState={onSetState} />
           <LevelBadge kind="target" item={item} onSetState={onSetState} />
           {!item.stop && !item.target && <span className="muted">None</span>}

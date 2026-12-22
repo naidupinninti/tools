@@ -109,7 +109,15 @@ primary (default `yahoo`); if both Alpaca keys are set (and `BACKUP_PROVIDER` is
 | `GET /api/history?symbol=AAPL&range=5D` | Chart | Points, change, stats, source; 400 bad input, 404 no history, 503 upstream failure. |
 | `GET /api/watchlist` | Cloud sync | `{ enabled, items }` (`enabled: false` locally). |
 | `PUT /api/watchlist` | Cloud sync | Replaces the cloud watchlist; body `{ items: [{ symbol, name }] }`. |
-| `POST /internal/record` | Cloud Scheduler | Records one minute; returns the recorder's status. Only present when `RECORDER_ENABLED=1`. |
+| `GET /api/alerts` | Cloud alerts | `{ enabled, items, events }` (`enabled: false` without BigQuery). |
+| `PUT /api/alerts/:symbol` | Save alerts | Body `{ side, stop, target }` (numbers or null); arms the given levels, both null removes. |
+| `POST /api/alerts/:symbol/state` | Disarm / Re-arm | Body `{ kind, state: armed\|disarmed }`; 404 if that level isn't set. |
+| `POST /api/alerts/import` | First cloud load | Body `{ items }`; uploads a browser's alerts only when the server has none. |
+| `POST /api/alerts/fire` | Browser evaluation | Body `{ symbol, kind, level, price }`; `{ fired, event? }`, `fired: false` if already fired or not crossed. |
+| `DELETE /api/alerts/events` | History **Clear** | Empties the alert history. |
+| `GET /api/push/key` | Push setup | `{ enabled, publicKey }` (VAPID public key). |
+| `POST /api/push/subscribe` · `unsubscribe` · `status` · `test` | Alerts on this device | Body `{ subscription }` or `{ endpoint }`; `test` sends one notification to that device only. |
+| `POST /internal/record` | Cloud Scheduler | Records one minute and checks alerts; returns the recorder's status (with `alertsFired`). Only present when `RECORDER_ENABLED=1`. |
 
 All `/api` responses are `Cache-Control: no-store`. Unknown `/api/*` paths return
 JSON 404; everything else falls back to the web app's `index.html`.
@@ -174,6 +182,22 @@ are in [infra/schema/](../infra/schema/).
 
 `watchlist`: `symbol`, `name`, `position`, `updated_at`; replaced as a whole on
 every `PUT /api/watchlist`.
+
+`alerts`: one row per ticker with alerts: `symbol`, `side`, `stop_level`,
+`stop_state`, `target_level`, `target_state`, `updated_at`. Rows for tickers
+removed from the watchlist are deleted.
+
+`alert_events`: alert history: `id`, `symbol`, `side`, `kind`, `level`, `price`,
+`at`, `origin` (`browser` or `server`). The newest 50 are shown; **Clear**
+deletes all. `at` is a reserved word in BigQuery SQL: quote it as `` `at` ``.
+
+`push_subscriptions`: one row per device with alerts on: `endpoint` (the push
+service URL, e.g. `*.push.apple.com`), `p256dh`, `auth`, `user_agent`,
+`created_at`.
+
+**Secret Manager** also holds `vapid-public-key` and `vapid-private-key`
+(created by `setup.sh`); `deploy.sh` passes them as `VAPID_PUBLIC_KEY` and
+`VAPID_PRIVATE_KEY` and sets `VAPID_SUBJECT` to the service URL.
 
 ## Request lifecycle: one refresh
 

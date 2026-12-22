@@ -132,3 +132,84 @@ svg.chart .dot { fill: currentColor; stroke: var(--panel); stroke-width: 2; }
 .source-online { border-color: var(--accent); color: var(--accent); }
 
 .backup-note { color: var(--warn); max-width: 28rem; }
+
+/* ---------- alerts on this device (push) ---------- */
+.push p { margin: .25rem 0 .75rem; line-height: 1.5; }
+.push-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+
+/* ---------- iPhone / Home Screen app ---------- */
+/* Room for the notch and home bar when opened full-screen from the Home Screen. */
+body {
+  padding-left: max(1.25rem, env(safe-area-inset-left));
+  padding-right: max(1.25rem, env(safe-area-inset-right));
+  padding-bottom: max(2rem, env(safe-area-inset-bottom));
+}
+header { padding-top: max(1.25rem, env(safe-area-inset-top)); }
+html { -webkit-text-size-adjust: 100%; }
+
+/* Phones: each watchlist row becomes a card; no sideways scrolling. */
+@media (max-width: 700px) {
+  /* Grid children default to their content's width; let them shrink to the screen. */
+  main > * { min-width: 0; }
+  table.quotes td, table.quotes th { min-width: 0; overflow-wrap: anywhere; }
+  body { padding-left: max(.75rem, env(safe-area-inset-left)); padding-right: max(.75rem, env(safe-area-inset-right)); }
+  header { align-items: flex-start; }
+  .status { text-align: left; }
+  section, form.add { padding: .85rem; }
+
+  /* iOS zooms into inputs under 16px; keep them at 16px. */
+  input:not([type="radio"]):not([type="checkbox"]) { font-size: 16px; }
+  .add-row { flex-wrap: wrap; }
+  .add-row input { flex-basis: 100%; max-width: none; }
+  .add-row button { flex: 1; }
+
+  /* Touch-sized buttons. */
+  button:not(.link):not(.sym-button) { min-height: 44px; padding: .5rem .9rem; }
+  .range-tabs button { min-height: 44px; }
+
+  .table-wrap { overflow: visible; }
+  table.quotes, table.quotes tbody { display: block; }
+  table.quotes thead { display: none; }
+  table.quotes tr:not(.editor-row) {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    column-gap: .75rem;
+    row-gap: .3rem;
+    padding: .75rem 0;
+    border-bottom: 1px solid var(--line);
+  }
+  table.quotes th, table.quotes td { display: block; border: 0; padding: 0; }
+  table.quotes th[scope="row"] { grid-column: 1; grid-row: 1 / span 2; }
+  table.quotes .sym-button { font-size: 1.1rem; min-height: 44px; text-align: left; }
+  table.quotes .name { max-width: 50vw; }
+  .c-price { grid-column: 2 / span 2; grid-row: 1; font-size: 1.2rem; }
+  .c-change { grid-column: 2; grid-row: 2; }
+  .c-pct { grid-column: 3; grid-row: 2; }
+  .c-state { grid-column: 1; grid-row: 3; }
+  .c-time { grid-column: 2 / span 2; grid-row: 3; text-align: right; }
+  .c-range { grid-column: 1; grid-row: 4; text-align: left; }
+  .c-vol { grid-column: 2 / span 2; grid-row: 4; }
+  .c-missing { grid-column: 2 / span 2; grid-row: 1 / span 2; text-align: right; }
+  .c-range::before, .c-vol::before, .c-time::before { content: attr(data-label) " "; color: var(--muted); font-size: .75rem; }
+  .c-alerts { grid-column: 1 / -1; grid-row: 5; }
+  .c-alerts .level { white-space: normal; }
+  .c-alerts button.link { min-height: 32px; padding: 0 .25rem; }
+  table.quotes .actions { grid-column: 1 / -1; grid-row: 6; display: flex; gap: .5rem; }
+  table.quotes .actions button { margin: 0; flex: 1; }
+
+  table.quotes tr.editor-row, table.quotes tr.editor-row td { display: block; }
+  table.quotes tr.editor-row td { padding: .75rem; border-radius: 8px; }
+  form.levels { display: grid; grid-template-columns: auto 1fr; align-items: center; }
+  form.levels fieldset, form.levels .hint, form.levels > div { grid-column: 1 / -1; }
+  form.levels input:not([type="radio"]) { width: 100%; }
+  .radio { min-height: 44px; }
+
+  /* Alert history: smaller table that still fits. */
+  .history table { font-size: .8rem; }
+  .history th, .history td { padding: .4rem .25rem; }
+  .history thead th, .history .num { white-space: normal; }
+  .history td { overflow-wrap: anywhere; }
+
+  .toasts { left: .75rem; right: .75rem; width: auto; bottom: max(.75rem, env(safe-area-inset-bottom)); }
+  .chart-wrap, .chart-msg { min-height: 220px; }
+}
